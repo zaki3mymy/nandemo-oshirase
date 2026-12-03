@@ -1,22 +1,10 @@
 name: CI
 
 on:
+  # paths で絞らず、PR ごとに必ず起動する。CI result を必須チェックにするため、どの PR でも結果が報告されるようにする。
+  # 関係するファイルが変わっていない PR では、changes ジョブの判定でほかのジョブをスキップする
   pull_request:
     branches: [main, develop]
-    paths:
-      - "src/**"
-      - "tests/**"
-      - "tf/**"
-      - "openapi.yaml"
-      - "scripts/**"
-      - "Containerfile"
-      - "pyproject.toml"
-      - "uv.lock"
-      - ".pre-commit-config.yaml"
-      - ".python-version"
-      - "flake.nix"
-      - "flake.lock"
-      - ".github/workflows/**"
   workflow_call:
 
 env:
@@ -25,10 +13,50 @@ env:
   SAVE_CACHE: ${{ github.event_name != 'pull_request' }}
 
 jobs:
+  # PR で、CI の対象のファイルが変わったかを判定する。変わっていなければ、ほかのジョブはスキップする。
+  # CD から呼ばれたとき（push）は、常にすべてのジョブを動かす
+  changes:
+    runs-on: ubuntu-latest
+    name: Detect changes
+    permissions:
+      contents: read
+      pull-requests: read # PR の変更ファイルの一覧を取るため
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+
+    steps:
+      - name: Check changed files
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # 名前を変えたファイルは、変更前の名前も判定に入れる（src から外へ移した場合など）
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
+            --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/files.txt"
+          code=false
+          while IFS= read -r f; do
+            case "$f" in
+              src/* | tests/* | tf/* | scripts/* | .github/workflows/* | \
+              openapi.yaml | Containerfile | pyproject.toml | uv.lock | \
+              .pre-commit-config.yaml | .python-version | flake.nix | flake.lock)
+                echo "matched: $f"
+                code=true
+                ;;
+            esac
+          done < "$RUNNER_TEMP/files.txt"
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   # pre-commit は flake.nix の devShell の中で実行する（ローカルと同じ pre-commit・uv・actionlint を使う）
   pre-commit:
     runs-on: ubuntu-latest
     name: Pre-commit checks
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -121,6 +149,8 @@ jobs:
   test-unit:
     runs-on: ubuntu-latest
     name: Test with coverage
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -166,6 +196,8 @@ jobs:
   test-integration:
     runs-on: ubuntu-latest
     name: Integration tests
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -249,6 +281,9 @@ jobs:
       id-token: write
       contents: read
       pull-requests: write # plan の結果を PR にコメントするため
+    outputs:
+      # plan に差分があるか（true / false）。自動マージの判定に使う
+      has_changes: ${{ steps.plan.outputs.has_changes }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -282,10 +317,14 @@ jobs:
 
       # Lambda の zip（src/nandemo_oshirase）には docs.html が含まれる。CD と同じく生成しないと
       # zip の内容が変わり、plan に Lambda の source_code_hash の差分が出てしまう。
-      # ただし、docs.html にはコミットごとに変わるバージョンが入るので、
-      # src に変更がなくても plan には Lambda の差分が出る
+      # docs.html に入れるバージョンは、PR の向き先（デプロイ済み）のコミットのものにする。
+      # PR のコミットのバージョンにすると、コミットごとに変わるので、src に変更がなくても毎回 Lambda の差分が出る。
+      # 向き先と同じにすると、src や openapi.yaml を変えていない PR では No changes. になり、本当の差分だけが出る
+      # （マージ後のデプロイでは、バージョンが変わるので Lambda は必ず更新される）
       - name: Build docs
-        run: scripts/build-docs.sh "$(git describe --tags)"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: scripts/build-docs.sh "$(git describe --tags "$BASE_SHA")"
 
       - name: Build the OTel instrumentations layer
         # tf/modules/otel_layers/main.tf の aws_lambda_layer_version.otel_instrumentations が使う zip（dist/otel-instrumentations-layer.zip）を作る
@@ -344,11 +383,18 @@ jobs:
       - name: Terraform Plan
         id: plan
         # tee でログにも出しつつファイルに保存する。
-        # shell を明示すると pipefail が有効になり、plan の失敗を tee で握りつぶさない
+        # shell を明示すると pipefail が有効になり、plan の終了コードを tee で握りつぶさない。
+        # -detailed-exitcode で、差分の有無を終了コードで受け取る（0: 差分なし、1: エラー、2: 差分あり）
         shell: bash
         run: |
           cd ${{ steps.config.outputs.tf_dir }}
-          terraform plan -no-color 2>&1 | tee "$RUNNER_TEMP/plan.txt"
+          code=0
+          terraform plan -no-color -detailed-exitcode 2>&1 | tee "$RUNNER_TEMP/plan.txt" || code=$?
+          case "$code" in
+            0) echo "has_changes=false" >> "$GITHUB_OUTPUT" ;;
+            2) echo "has_changes=true" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$code" ;;
+          esac
 
       - name: Comment plan result
         # plan が失敗した場合も、エラーの内容を PR に残す
@@ -357,6 +403,7 @@ jobs:
         env:
           PLAN_FILE: ${{ runner.temp }}/plan.txt
           PLAN_OUTCOME: ${{ steps.plan.outcome }}
+          HAS_CHANGES: ${{ steps.plan.outputs.has_changes }}
           TF_ENV: ${{ steps.config.outputs.env }}
           AWS_ACCOUNT_ID: ${{ steps.aws.outputs.aws-account-id }}
           API_ID: ${{ steps.mask.outputs.api_id }}
@@ -388,7 +435,7 @@ jobs:
             if (process.env.PLAN_OUTCOME !== 'success') {
               body += ':x: **plan に失敗しました。**\n\n'
             }
-            if (process.env.PLAN_OUTCOME === 'success' && plan.includes('No changes.')) {
+            if (process.env.PLAN_OUTCOME === 'success' && process.env.HAS_CHANGES === 'false') {
               body += 'No changes.'
             } else {
               body += [
@@ -435,3 +482,24 @@ jobs:
                 { id: c.node_id },
               )
             }
+
+  # CI の結果をまとめる。ruleset では、このジョブを必須チェックにする。
+  # 必ず動いて結果を報告するので、関係するファイルが変わっていない PR でも、必須チェックが待機中のまま残らない。
+  # どれかのジョブが失敗・キャンセルなら失敗にし、スキップは成功として扱う
+  ci-result:
+    runs-on: ubuntu-latest
+    name: CI result
+    if: always()
+    needs: [changes, pre-commit, test-unit, test-integration, terraform-plan]
+    permissions: {}
+
+    steps:
+      - name: Check job results
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          if echo "$NEEDS" | jq -e 'any(.[]; .result == "failure" or .result == "cancelled")' > /dev/null; then
+            echo "::error::Some jobs failed or were cancelled"
+            exit 1
+          fi
