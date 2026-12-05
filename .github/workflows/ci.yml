@@ -317,14 +317,37 @@ jobs:
 
       # Lambda の zip（src/nandemo_oshirase）には docs.html が含まれる。CD と同じく生成しないと
       # zip の内容が変わり、plan に Lambda の source_code_hash の差分が出てしまう。
-      # docs.html に入れるバージョンは、PR の向き先（デプロイ済み）のコミットのものにする。
+      # docs.html に入れるバージョンは、PR の向き先でデプロイ済みのコミットのものにする。
       # PR のコミットのバージョンにすると、コミットごとに変わるので、src に変更がなくても毎回 Lambda の差分が出る。
-      # 向き先と同じにすると、src や openapi.yaml を変えていない PR では No changes. になり、本当の差分だけが出る
+      # デプロイ済みと同じにすると、src や openapi.yaml を変えていない PR では No changes. になり、本当の差分だけが出る
       # （マージ後のデプロイでは、バージョンが変わるので Lambda は必ず更新される）
+      #
+      # 向き先の先頭がデプロイ済みとは限らない。CD は paths に当たるコミットでしか動かないので、
+      # dependabot.yml だけの変更や back-merge のコミットはデプロイされない。
+      # そのため、向き先の履歴のうち CD の paths に当たる最後のコミットを、デプロイ済みのコミットとみなす。
+      # CD_PATHS は cd.yml の on.push.paths と同じにする（変えるときは両方変える）。
+      # 手動の CD（workflow_dispatch）で別のコミットをデプロイしたときは、ずれて差分が出ることがある
       - name: Build docs
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: scripts/build-docs.sh "$(git describe --tags "$BASE_SHA")"
+        run: |
+          CD_PATHS=(
+            "src/**"
+            "tf/**"
+            "openapi.yaml"
+            "scripts/**"
+            "pyproject.toml"
+            "uv.lock"
+            ".github/workflows/cd.yml"
+            ".github/workflows/ci.yml"
+          )
+          deployed_sha=$(git log -1 --format=%H "$BASE_SHA" -- "${CD_PATHS[@]/#/:(glob)}")
+          if [ -z "$deployed_sha" ]; then
+            echo "::error::Could not find the deployed commit in $BASE_SHA"
+            exit 1
+          fi
+          echo "Deployed commit: $deployed_sha (base: $BASE_SHA)"
+          scripts/build-docs.sh "$(git describe --tags "$deployed_sha")"
 
       - name: Build the OTel instrumentations layer
         # tf/modules/otel_layers/main.tf の aws_lambda_layer_version.otel_instrumentations が使う zip（dist/otel-instrumentations-layer.zip）を作る
