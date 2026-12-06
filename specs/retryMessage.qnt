@@ -23,8 +23,12 @@ module retryMessage {
   }
 
   // 状態遷移の定義
-  action step = any {
-    startProcessing,
-    complete,
+  action step = if ( status == Completed) {
+    status' = Completed
+  }else {
+    any {
+      startProcessing,
+      complete,
+    }
   }
 }
