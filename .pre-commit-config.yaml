@@ -61,4 +61,10 @@ repos:
         language: system
         files: \.qnt$
 
+      - id: quint-run
+        name: Run quint
+        entry: quint run
+        language: system
+        files: \.qnt$
+
 default_install_hook_types: [pre-commit]
