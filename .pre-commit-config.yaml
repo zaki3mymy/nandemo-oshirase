@@ -1,58 +1,64 @@
 repos:
--   repo: https://github.com/pre-commit/pre-commit-hooks
+  - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
     hooks:
-    -   id: trailing-whitespace
-    -   id: end-of-file-fixer
-    -   id: mixed-line-ending
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
         args: [--fix=lf]
 
--   repo: local
+  - repo: local
     hooks:
-    -   id: ruff-check
+      - id: ruff-check
         name: Ruff check
         entry: uv run ruff check --fix
         language: system
         types: [python]
 
-    -   id: ruff-format
+      - id: ruff-format
         name: Ruff format
         entry: uv run ruff format
         language: system
         types: [python]
 
-    -   id: type-check
+      - id: type-check
         name: Type check with ty
         entry: uv run ty check src/ tests/
         language: system
         types: [python]
         pass_filenames: false
 
-    -   id: pytest
+      - id: pytest
         name: Run tests
         entry: uv run pytest
         language: system
         types: [python]
         pass_filenames: false
 
-    -   id: terraform-fmt
+      - id: terraform-fmt
         name: Terraform format
         entry: terraform fmt -check -recursive tf/
         language: system
         files: \.tf$
         pass_filenames: false
 
-    -   id: terraform-validate
+      - id: terraform-validate
         name: Terraform validate
         entry: bash -c 'terraform -chdir=tf/envs/prod validate && terraform -chdir=tf/envs/dev validate'
         language: system
         files: \.tf$
         pass_filenames: false
 
-    -   id: actionlint
+      - id: actionlint
         name: Lint GitHub Actions workflows
         entry: actionlint
         language: system
         files: ^\.github/workflows/.*\.ya?ml$
+
+      - id: quint-typecheck
+        name: TypeCheck for quint
+        entry: quint typecheck
+        language: system
+        files: \.qnt$
 
 default_install_hook_types: [pre-commit]
