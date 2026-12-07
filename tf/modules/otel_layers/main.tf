@@ -13,7 +13,7 @@ locals {
 
   # コミュニティのレイヤー（Python 計装・Collector の順）
   community_layer_arns = [
-    "arn:aws:lambda:ap-northeast-1:184161586896:layer:opentelemetry-python-0_22_0:1",
+    "arn:aws:lambda:ap-northeast-1:184161586896:layer:opentelemetry-python-0_23_0:1",
     "arn:aws:lambda:ap-northeast-1:184161586896:layer:opentelemetry-collector-amd64-0_24_0:1",
   ]
 }
