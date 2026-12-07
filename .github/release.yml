@@ -1,5 +1,5 @@
 # GitHub のリリースノートの自動生成（gh release create --generate-notes など）の設定
-# PR のラベルで見出しに振り分ける。ラベルは zaki3mymy/account-baseline の Terraform で管理している
+# PR のラベルで見出しに振り分ける
 # 1つの PR は、上から見て最初に当てはまった見出しにだけ載る
 changelog:
   exclude:
