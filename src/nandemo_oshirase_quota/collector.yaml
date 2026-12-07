@@ -14,6 +14,15 @@ receivers:
   telemetryapi:
 
 processors:
+  # Python の計装（0.67b1 から。semantic conventions 1.45.0）は、実行の span の呼び出しの ID を
+  # faas.invocation.id に付けるが、coldstart processor（layer-collector 0.24.0）は faas.invocation_id
+  # （と古い faas.execution）しか見ない。そのままでは初期化の span が実行のトレースに入らないので、
+  # coldstart の前に faas.invocation_id に写す（insert なので、すでにあるときは何もしない）
+  attributes/faas_invocation_id:
+    actions:
+      - key: faas.invocation_id
+        from_attribute: faas.invocation.id
+        action: insert
   # telemetryapi が作った初期化の span を、そのとき呼ばれた実行（ハンドラー）と同じトレースに入れる。
   # 実行の span を faas.invocation_id で見分け、初期化の span を faas.coldstart で見分けるので、
   # アプリの span に faas.coldstart を付けてはいけない
@@ -63,7 +72,7 @@ service:
   pipelines:
     traces:
       receivers: [otlp, telemetryapi]
-      processors: [coldstart, attributes/redact, resource/redact, decouple]
+      processors: [attributes/faas_invocation_id, coldstart, attributes/redact, resource/redact, decouple]
       exporters: [otlphttp/grafana_cloud]
     metrics:
       receivers: [otlp]
