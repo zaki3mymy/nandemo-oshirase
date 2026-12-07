@@ -12,8 +12,8 @@ import boto3
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError
 from botocore.stub import Stubber
-from opentelemetry._logs._internal import ProxyLoggerProvider
-from opentelemetry.sdk._logs import LoggerProvider
+from opentelemetry.logs import NoOpLoggerProvider
+from opentelemetry.sdk.logs import LoggerProvider
 
 from nandemo_oshirase_quota import lambda_function
 from nandemo_oshirase_quota.lambda_function import (
@@ -275,6 +275,7 @@ class TestFlushLogs:
         )
 
     def test_skips_when_sdk_is_not_configured(self):
-        # SDK が設定されていないときは、API の ProxyLoggerProvider が返る
-        with patch(f"{MODULE}.get_logger_provider", return_value=ProxyLoggerProvider()):
+        # SDK が設定されていないときは、API の（SDK の LoggerProvider ではない）プロバイダーが返る。
+        # 実際に返る ProxyLoggerProvider は公開されていないので、公開の NoOpLoggerProvider で代える
+        with patch(f"{MODULE}.get_logger_provider", return_value=NoOpLoggerProvider()):
             lambda_function.flush_logs()
