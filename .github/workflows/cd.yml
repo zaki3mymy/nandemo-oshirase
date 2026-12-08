@@ -262,8 +262,10 @@ jobs:
 
       # dev・本番とも dry run で呼び出し、LINE には送信しない。API キー・API Gateway・Lambda・
       # LINE の認証情報の読み込みと、LINE の validate API によるトークンの確認までを行う。
-      # LINE の送信には月の上限（無料プランは 200 通）があり、デプロイのたびに送ると使い切ってしまうため
+      # LINE の送信には月の上限（無料プランは 200 通）があり、デプロイのたびに送ると使い切ってしまうため。
+      # traceparent でトレース ID を決めて送り、あとのステップで Tempo からこの呼び出しのトレースを取る
       - name: Test POST /notify
+        id: notify
         env:
           PAYLOAD: '{"message": "GitHub Actions deployment completed!", "dry_run": true}'
           EXPECTED: "Dry run: would send 1 message(s)"
@@ -272,8 +274,16 @@ jobs:
           API_KEY=$(cd ${{ steps.config.outputs.tf_dir }} && terraform output -raw api_key)
           echo "::add-mask::$API_KEY"
 
+          TRACE_ID=$(openssl rand -hex 16)
+          echo "Trace ID: $TRACE_ID"
+          {
+            echo "trace_id=$TRACE_ID"
+            echo "start_ms=$(( $(date +%s) * 1000 ))"
+          } >> "$GITHUB_OUTPUT"
+
           HTTP_STATUS=$(curl -s -o response.json -w "%{http_code}" -X POST "$API_ENDPOINT" \
             -H "x-api-key: $API_KEY" \
+            -H "traceparent: 00-$TRACE_ID-$(openssl rand -hex 8)-01" \
             -H "Content-Type: application/json" \
             -d "$PAYLOAD")
 
@@ -371,6 +381,67 @@ jobs:
           uv run oshirase --env dev delete "$NAME"
           if uv run oshirase --env dev list | grep -q "^$NAME "; then
             echo "Scheduler fire test failed! $NAME still exists after delete"
+            exit 1
+          fi
+
+      # POST /notify の呼び出しのトレースに、コールドスタートの初期化の span（init <関数名>）が入っていることを確かめる。
+      # Collector の coldstart processor は、実行の span の faas.invocation_id を見て初期化の span を実行のトレースに入れる。
+      # Python の計装の更新で属性の名前が変わったときに、何も言わずに入らなくなったことがある
+      # （src/nandemo_oshirase/collector.yaml の attributes/faas_invocation_id）。
+      # POST /notify はデプロイのあとの最初の呼び出しなので、ふつうはコールドスタートになる。ただし、Lambda が
+      # 更新されなかったとき（このジョブだけを再実行したときなど）はウォームスタートになり、初期化の span はできない。
+      # そのため、Lambda のログの REPORT 行に Init Duration があるとき（コールドスタートだったとき）だけ確かめる。
+      # スケジューラーのテストで数分待ったあとなので、トレースは Tempo に届いているはず。届いていなければ少し待つ
+      - name: Test the cold start span is in the trace
+        if: steps.config.outputs.env == 'dev'
+        env:
+          TEMPO_URL: ${{ secrets.GRAFANA_TEMPO_URL }}
+          TEMPO_AUTH: ${{ secrets.GRAFANA_TEMPO_AUTH }}
+          TRACE_ID: ${{ steps.notify.outputs.trace_id }}
+          START_MS: ${{ steps.notify.outputs.start_ms }}
+          FUNCTION_NAME: dev-nandemo-oshirase-function
+        run: |
+          DEADLINE=$(( $(date +%s) + 120 ))
+          while true; do
+            HTTP_STATUS=$(curl -s -o trace.json -w "%{http_code}" \
+              -H "Authorization: $TEMPO_AUTH" -H "Accept: application/json" \
+              "$TEMPO_URL/api/v2/traces/$TRACE_ID")
+            # 実行の span（名前は関数名）の、呼び出しの ID（Lambda のリクエスト ID）
+            if [ "$HTTP_STATUS" = "200" ]; then
+              REQUEST_ID=$(jq -r --arg name "$FUNCTION_NAME" '
+                [.. | objects | select(has("spanId") and .name == $name)
+                  | .attributes[]? | select(.key == "faas.invocation_id" or .key == "faas.invocation.id")
+                  | .value.stringValue] | first // empty' trace.json)
+              [ -n "$REQUEST_ID" ] && break
+            fi
+            if [ "$(date +%s)" -ge "$DEADLINE" ]; then
+              echo "Cold start span test failed! The trace was not found in Tempo (status: $HTTP_STATUS)"
+              exit 1
+            fi
+            sleep 15
+          done
+          echo "Found the trace (request id: $REQUEST_ID)"
+
+          REPORT=$(aws logs filter-log-events \
+            --log-group-name "/aws/lambda/$FUNCTION_NAME" \
+            --start-time "$START_MS" \
+            --filter-pattern '"REPORT RequestId: '"$REQUEST_ID"'"' \
+            --query 'events[0].message' --output text)
+          echo "$REPORT"
+          if [ -z "$REPORT" ] || [ "$REPORT" = "None" ]; then
+            echo "Cold start span test failed! The REPORT log of $REQUEST_ID was not found"
+            exit 1
+          fi
+          if [[ "$REPORT" != *"Init Duration"* ]]; then
+            echo "::notice::POST /notify was a warm start, so the cold start span test was skipped"
+            exit 0
+          fi
+
+          if jq -e --arg name "init $FUNCTION_NAME" \
+            '[.. | objects | select(has("spanId") and .name == $name)] | length > 0' trace.json > /dev/null; then
+            echo "Cold start span test passed!"
+          else
+            echo "Cold start span test failed! \"init $FUNCTION_NAME\" is not in the trace $TRACE_ID"
             exit 1
           fi
 
