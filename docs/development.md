@@ -185,4 +185,4 @@ CI（`.github/workflows/ci.yml`）の最後の `auto-merge` ジョブが判定�
 
 auto-merge の予約は、ruleset の対象外にしていない GitHub App（merge の App）のトークンで行います。
 `GITHUB_TOKEN` でマージすると push のイベントが発火せず、develop の CD が動かないためです。
-App の Client ID と秘密鍵は、Dependabot secrets（`AUTO_MERGE_APP_CLIENT_ID`、`AUTO_MERGE_APP_PRIVATE_KEY`）に登録しています（zaki3mymy/account-baseline で管理）。
+App の Client ID と秘密鍵は、Dependabot secrets（`AUTO_MERGE_APP_CLIENT_ID`、`AUTO_MERGE_APP_PRIVATE_KEY`）に登録しています。
