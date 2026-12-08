@@ -39,20 +39,8 @@ updates:
       prefix-development: "chore"
       include: "scope"
 
-  # Terraform のプロバイダ（required_providers と .terraform.lock.hcl）
-  - package-ecosystem: "terraform"
-    directories:
-      - "/tf/envs/dev"
-      - "/tf/envs/prod"
-    schedule:
-      interval: "weekly"
-    groups:
-      terraform-providers:
-        patterns: ["*"]
-    commit-message:
-      prefix: "chore"
-      prefix-development: "chore"
-      include: "scope"
+  # Terraform のプロバイダは Dependabot で上げない（2026年12月の Terraform のサプライチェーン攻撃を受けて止めた）。
+  # 上げるときは、リリースの内容を確かめてから手で required_providers と .terraform.lock.hcl を更新する
 
   # 開発のツール（flake.lock の入力。nixpkgs を進めると uv・nodejs などがまとめて新しくなる）
   # 本番には関係しない開発用のツールだけなので、月次にする。
