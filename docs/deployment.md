@@ -4,7 +4,7 @@ mainブランチへのマージ時にGitHub Actionsで自動デプロイされ�
 
 ## 前提：API Gateway のアカウント設定
 
-API Gateway がログを CloudWatch Logs に書くためのロールは、AWS のアカウントとリージョンに1つしかない設定のため、このリポジトリではなく [zaki3mymy/account-baseline](https://github.com/zaki3mymy/account-baseline) で管理しています。この設定がないとステージのアクセスログを有効にできず apply が失敗するので、新しいアカウント・リージョンにデプロイするときは account-baseline を先に apply してください。
+API Gateway がログを CloudWatch Logs に書くためのロールは、AWS のアカウントとリージョンに1つしかない設定のため、このリポジトリでは管理していません。この設定がないとステージのアクセスログを有効にできず apply が失敗するので、新しいアカウント・リージョンにデプロイするときは、先にアカウント側で設定しておいてください。
 
 ## GitHub Secrets
 
