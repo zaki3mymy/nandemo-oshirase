@@ -7,6 +7,8 @@ locals {
   name_prefix   = "${var.stage_name}-${var.project_name}"
   function_name = "${local.name_prefix}-quota"
 
+  permissions_boundary_arn = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/${var.project_name}-boundary"
+
   # 送信の Lambda と同じ SSM パラメータ（Terraform の外で作る。値を state に残さないため data では読まない）
   line_channel_token_parameter = "${var.line_parameter_prefix}/line-channel-token"
 }
@@ -29,6 +31,9 @@ data "archive_file" "lambda_zip" {
 
 resource "aws_iam_role" "lambda_role" {
   name = "${local.function_name}-lambda-role"
+
+  # 権限の上限。上限のポリシーはこのリポジトリの外で管理する
+  permissions_boundary = local.permissions_boundary_arn
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -123,6 +128,9 @@ resource "aws_iam_role" "scheduler" {
   count = var.schedule_enabled ? 1 : 0
 
   name = "${local.function_name}-scheduler-role"
+
+  # 権限の上限。上限のポリシーはこのリポジトリの外で管理する
+  permissions_boundary = local.permissions_boundary_arn
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"

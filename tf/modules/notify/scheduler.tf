@@ -14,6 +14,9 @@ resource "aws_scheduler_schedule_group" "reminders" {
 resource "aws_iam_role" "scheduler" {
   name = "${local.name_prefix}-scheduler-role"
 
+  # 権限の上限。上限のポリシーはこのリポジトリの外で管理する
+  permissions_boundary = local.permissions_boundary_arn
+
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
