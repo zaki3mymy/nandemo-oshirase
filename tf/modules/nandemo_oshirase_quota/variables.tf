@@ -9,7 +9,7 @@ variable "stage_name" {
 }
 
 variable "line_parameter_prefix" {
-  description = "SSM Parameter Store path prefix that holds line_channel_token (e.g. /app/nandemo_oshirase/prod)"
+  description = "SSM Parameter Store path prefix that holds line-channel-token (e.g. /app/nandemo-oshirase/prod)"
   type        = string
 
   validation {
@@ -43,7 +43,7 @@ variable "grafana_otlp_endpoint" {
 }
 
 variable "grafana_otlp_auth_parameter" {
-  description = "Grafana Cloud に OTLP で送るための Authorization ヘッダーの値を置いた SSM パラメータの名前（例: /app/account-baseline/grafana/prod/otlp-auth）"
+  description = "Grafana Cloud に OTLP で送るための Authorization ヘッダーの値を置いた SSM パラメータの名前（例: /app/nandemo-oshirase/prod/grafana-otlp-auth）"
   type        = string
 }
 

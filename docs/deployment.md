@@ -31,17 +31,17 @@ LINE のチャネルアクセストークンと通知先のユーザーIDは、�
 
 | 環境 | パラメータ |
 |---|---|
-| dev | `/app/nandemo_oshirase/dev/line_channel_token`、`/app/nandemo_oshirase/dev/line_user_id` |
-| prod | `/app/nandemo_oshirase/prod/line_channel_token`、`/app/nandemo_oshirase/prod/line_user_id` |
+| dev | `/app/nandemo-oshirase/dev/line-channel-token`、`/app/nandemo-oshirase/dev/line-user-id` |
+| prod | `/app/nandemo-oshirase/prod/line-channel-token`、`/app/nandemo-oshirase/prod/line-user-id` |
 
-LINE の利用数を取得する Lambda（`{env}-nandemo-oshirase-quota`）も、同じ環境の `line_channel_token` を読みます（`line_user_id` は読みません）。
+LINE の利用数を取得する Lambda（`{env}-nandemo-oshirase-quota`）も、同じ環境の `line-channel-token` を読みます（`line-user-id` は読みません）。
 
 ```bash
-aws ssm put-parameter --type SecureString --name /app/nandemo_oshirase/prod/line_channel_token --value '...'
-aws ssm put-parameter --type SecureString --name /app/nandemo_oshirase/prod/line_user_id --value '...'
+aws ssm put-parameter --type SecureString --name /app/nandemo-oshirase/prod/line-channel-token --value '...'
+aws ssm put-parameter --type SecureString --name /app/nandemo-oshirase/prod/line-user-id --value '...'
 ```
 
-- パス（`/app/nandemo_oshirase/<env>`）は、Terraform の変数 `line_parameter_prefix` で変更できます。
+- パス（`/app/nandemo-oshirase/<env>`）は、Terraform の変数 `line_parameter_prefix` で変更できます。
 - Lambda は読み込んだ値を15分間キャッシュします。値を更新した場合、デプロイし直さなくても最長15分で反映されます。
 - ローカル実行（podman-compose）では、`.env.local` の `LINE_CHANNEL_TOKEN` と `LINE_USER_ID` が直接使われます（SSM は参照しません）。
 
@@ -89,8 +89,8 @@ Grafana Cloud に送るための Authorization ヘッダーの値（`Basic <base
 
 | 環境 | パラメータ |
 |---|---|
-| dev | `/app/account-baseline/grafana/dev/otlp-auth` |
-| prod | `/app/account-baseline/grafana/prod/otlp-auth` |
+| dev | `/app/nandemo-oshirase/dev/grafana-otlp-auth` |
+| prod | `/app/nandemo-oshirase/prod/grafana-otlp-auth` |
 
 Collectorレイヤーは SSM Parameter Store を読めないため、Terraform がこのパラメータを読み、Lambda の環境変数 `GRAFANA_CLOUD_OTLP_AUTH` に渡します。そのため、LINE の認証情報と違い、**この値は Terraform の state と Lambda の環境変数に残ります**。送信先（`GRAFANA_CLOUD_OTLP_ENDPOINT`）は秘密ではないので、Terraform の変数 `grafana_otlp_endpoint` に直接書いています。値は、Grafana Cloud のスタックの OTLP の URL に `/otlp` を付けたものです。
 

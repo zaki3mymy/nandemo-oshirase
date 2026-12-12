@@ -18,8 +18,8 @@ from nandemo_oshirase.lambda_function import (
     load_line_credentials,
 )
 
-TOKEN_PARAM = "/app/nandemo_oshirase/dev/line_channel_token"
-USER_PARAM = "/app/nandemo_oshirase/dev/line_user_id"
+TOKEN_PARAM = "/app/nandemo-oshirase/dev/line-channel-token"
+USER_PARAM = "/app/nandemo-oshirase/dev/line-user-id"
 PARAM_ENV = {"LINE_CHANNEL_TOKEN_PARAM": TOKEN_PARAM, "LINE_USER_ID_PARAM": USER_PARAM}
 
 
