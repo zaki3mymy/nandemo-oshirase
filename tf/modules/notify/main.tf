@@ -1,6 +1,8 @@
 locals {
   name_prefix = "${var.stage_name}-${var.project_name}"
 
+  permissions_boundary_arn = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/${var.project_name}-boundary"
+
   # LINE の認証情報は SSM Parameter Store（SecureString、AWS管理キー）に Terraform の外で作成し、
   # Lambda が実行時に読む。値を state に残さないため、data "aws_ssm_parameter" は使わない。
   line_channel_token_parameter = "${var.line_parameter_prefix}/line-channel-token"
@@ -25,6 +27,9 @@ data "archive_file" "lambda_zip" {
 
 resource "aws_iam_role" "lambda_role" {
   name = "${local.name_prefix}-lambda-role"
+
+  # 権限の上限。上限のポリシーはこのリポジトリの外で管理する
+  permissions_boundary = local.permissions_boundary_arn
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
