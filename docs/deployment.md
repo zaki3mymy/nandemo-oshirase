@@ -89,8 +89,8 @@ Grafana Cloud に送るための Authorization ヘッダーの値（`Basic <base
 
 | 環境 | パラメータ |
 |---|---|
-| dev | `/app/account-baseline/grafana/dev/otlp-auth` |
-| prod | `/app/account-baseline/grafana/prod/otlp-auth` |
+| dev | `/app/nandemo-oshirase/dev/grafana-otlp-auth` |
+| prod | `/app/nandemo-oshirase/prod/grafana-otlp-auth` |
 
 Collectorレイヤーは SSM Parameter Store を読めないため、Terraform がこのパラメータを読み、Lambda の環境変数 `GRAFANA_CLOUD_OTLP_AUTH` に渡します。そのため、LINE の認証情報と違い、**この値は Terraform の state と Lambda の環境変数に残ります**。送信先（`GRAFANA_CLOUD_OTLP_ENDPOINT`）は秘密ではないので、Terraform の変数 `grafana_otlp_endpoint` に直接書いています。値は、Grafana Cloud のスタックの OTLP の URL に `/otlp` を付けたものです。
 

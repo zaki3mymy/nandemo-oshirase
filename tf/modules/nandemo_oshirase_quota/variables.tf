@@ -43,7 +43,7 @@ variable "grafana_otlp_endpoint" {
 }
 
 variable "grafana_otlp_auth_parameter" {
-  description = "Grafana Cloud に OTLP で送るための Authorization ヘッダーの値を置いた SSM パラメータの名前（例: /app/account-baseline/grafana/prod/otlp-auth）"
+  description = "Grafana Cloud に OTLP で送るための Authorization ヘッダーの値を置いた SSM パラメータの名前（例: /app/nandemo-oshirase/prod/grafana-otlp-auth）"
   type        = string
 }
 
