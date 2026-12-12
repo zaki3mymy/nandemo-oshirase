@@ -8,7 +8,7 @@ locals {
   function_name = "${local.name_prefix}-quota"
 
   # 送信の Lambda と同じ SSM パラメータ（Terraform の外で作る。値を state に残さないため data では読まない）
-  line_channel_token_parameter = "${var.line_parameter_prefix}/line_channel_token"
+  line_channel_token_parameter = "${var.line_parameter_prefix}/line-channel-token"
 }
 
 # Grafana Cloud に OTLP で送るための Authorization ヘッダーの値。

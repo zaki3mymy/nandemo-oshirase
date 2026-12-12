@@ -4,7 +4,7 @@ variable "project_name" {
 }
 
 variable "line_parameter_prefix" {
-  description = "SSM Parameter Store path prefix that holds line_channel_token and line_user_id (e.g. /app/nandemo_oshirase/prod)"
+  description = "SSM Parameter Store path prefix that holds line-channel-token and line-user-id (e.g. /app/nandemo-oshirase/prod)"
   type        = string
 
   validation {

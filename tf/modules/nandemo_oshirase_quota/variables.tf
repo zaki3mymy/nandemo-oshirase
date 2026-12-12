@@ -9,7 +9,7 @@ variable "stage_name" {
 }
 
 variable "line_parameter_prefix" {
-  description = "SSM Parameter Store path prefix that holds line_channel_token (e.g. /app/nandemo_oshirase/prod)"
+  description = "SSM Parameter Store path prefix that holds line-channel-token (e.g. /app/nandemo-oshirase/prod)"
   type        = string
 
   validation {

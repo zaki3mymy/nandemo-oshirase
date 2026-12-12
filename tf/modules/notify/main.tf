@@ -3,8 +3,8 @@ locals {
 
   # LINE の認証情報は SSM Parameter Store（SecureString、AWS管理キー）に Terraform の外で作成し、
   # Lambda が実行時に読む。値を state に残さないため、data "aws_ssm_parameter" は使わない。
-  line_channel_token_parameter = "${var.line_parameter_prefix}/line_channel_token"
-  line_user_id_parameter       = "${var.line_parameter_prefix}/line_user_id"
+  line_channel_token_parameter = "${var.line_parameter_prefix}/line-channel-token"
+  line_user_id_parameter       = "${var.line_parameter_prefix}/line-user-id"
 }
 
 # Grafana Cloud に OTLP で送るための Authorization ヘッダーの値（Basic <base64(スタックの ID:トークン)>）。

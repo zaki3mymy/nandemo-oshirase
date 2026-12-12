@@ -3,6 +3,6 @@
 # LINE の認証情報は SSM Parameter Store から読むため、ここには書かない（docs/deployment.md 参照）
 
 # Optional
-# line_parameter_prefix = "/app/nandemo_oshirase/dev"
+# line_parameter_prefix = "/app/nandemo-oshirase/dev"
 # project_name = "nandemo-oshirase"
 # aws_region   = "ap-northeast-1"

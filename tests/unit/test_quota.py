@@ -27,7 +27,7 @@ from nandemo_oshirase_quota.lambda_function import (
 )
 
 MODULE = "nandemo_oshirase_quota.lambda_function"
-TOKEN_PARAM = "/app/nandemo_oshirase/prod/line_channel_token"
+TOKEN_PARAM = "/app/nandemo-oshirase/prod/line-channel-token"
 
 
 def _response(body: Any) -> MagicMock:
