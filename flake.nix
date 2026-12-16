@@ -30,6 +30,9 @@
             # GitHub Actions のワークフローのチェック（nixpkgs の actionlint は shellcheck・pyflakes を同梱している）
             actionlint
             # terraform は unfree でビルド済みのものがなく、ソースからのビルドに時間がかかるので入れない（別に入れる）
+
+            # terraform コードのポリシーチェック
+            conftest
           ];
 
           # 開発環境に入ったときに、pre-commit のフックを入れる（入っていれば何もしない）
