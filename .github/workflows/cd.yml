@@ -191,9 +191,16 @@ jobs:
     runs-on: ubuntu-latest
     name: Smoke test
     environment: ${{ github.ref_name == 'main' && 'prod' || 'develop' }}
+    permissions:
+      id-token: write
+      contents: read
+      actions: read # 最後に成功した CD のコミットを調べるため
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # 最後に成功した CD のコミットと比べるため、すべての履歴を取る
+          fetch-depth: 0
 
       - name: Set environment config
         id: config
@@ -332,9 +339,42 @@ jobs:
           uv run oshirase --env "$ENV" disable "$NAME"
           uv run oshirase --env "$ENV" delete "$NAME"
 
+      # スケジューラーの発火のテストは数分かかるので、Lambda やスケジューラーの動きが変わりうる変更があるときだけ動かす。
+      # Lambda は /docs のバージョンのためにデプロイのたびに更新されるので、Lambda の更新の有無では決められない。
+      # 直前のコミットではなく最後に成功した CD のコミットと比べ、キャンセル・失敗した CD の変更も見落とさないようにする。
+      # 手動の CD のときと、比べられなかったときは動かす
+      - name: Decide whether to run the scheduler fire test
+        id: fire-test
+        if: steps.config.outputs.env == 'dev'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          FIRE_TEST_PATHS=(
+            "src/**"
+            "tf/**"
+            "scripts/build-otel-instrumentations-layer.py"
+            ".github/workflows/cd.yml"
+          )
+          run=true
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "Run: started manually"
+          elif ! base_sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cd.yml/runs?branch=$GITHUB_REF_NAME&status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // empty') || [ -z "$base_sha" ]; then
+            echo "Run: could not find the last successful CD"
+          elif ! changed=$(git diff --name-only --no-renames "$base_sha" "$GITHUB_SHA" -- "${FIRE_TEST_PATHS[@]/#/:(glob)}"); then
+            echo "Run: could not compare with $base_sha"
+          elif [ -n "$changed" ]; then
+            echo "Run: changed since the last successful CD ($base_sha)"
+            echo "$changed"
+          else
+            run=false
+            echo "::notice::Skipped the scheduler fire test: no related changes since the last successful CD ($base_sha)"
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
       # スケジュールから Lambda が呼ばれ、メッセージを確認できるところまでを確かめる。
       - name: Smoke test scheduler fires Lambda
-        if: steps.config.outputs.env == 'dev'
+        if: steps.fire-test.outputs.run == 'true'
         run: |
           NAME="ci-fire-${{ github.run_id }}"
           START_MS=$(( $(date +%s) * 1000 ))
@@ -391,7 +431,7 @@ jobs:
       # POST /notify はデプロイのあとの最初の呼び出しなので、ふつうはコールドスタートになる。ただし、Lambda が
       # 更新されなかったとき（このジョブだけを再実行したときなど）はウォームスタートになり、初期化の span はできない。
       # そのため、Lambda のログの REPORT 行に Init Duration があるとき（コールドスタートだったとき）だけ確かめる。
-      # スケジューラーのテストで数分待ったあとなので、トレースは Tempo に届いているはず。届いていなければ少し待つ
+      # スケジューラーの発火のテストを飛ばすと、呼び出しのすぐあとになる。トレースとログは遅れて届くので、届くまで待つ
       - name: Test the cold start span is in the trace
         if: steps.config.outputs.env == 'dev'
         env:
@@ -422,28 +462,38 @@ jobs:
           done
           echo "Found the trace (request id: $REQUEST_ID)"
 
-          REPORT=$(aws logs filter-log-events \
-            --log-group-name "/aws/lambda/$FUNCTION_NAME" \
-            --start-time "$START_MS" \
-            --filter-pattern '"REPORT RequestId: '"$REQUEST_ID"'"' \
-            --query 'events[0].message' --output text)
+          while true; do
+            REPORT=$(aws logs filter-log-events \
+              --log-group-name "/aws/lambda/$FUNCTION_NAME" \
+              --start-time "$START_MS" \
+              --filter-pattern '"REPORT RequestId: '"$REQUEST_ID"'"' \
+              --query 'events[0].message' --output text)
+            [ -n "$REPORT" ] && [ "$REPORT" != "None" ] && break
+            if [ "$(date +%s)" -ge "$DEADLINE" ]; then
+              echo "Cold start span test failed! The REPORT log of $REQUEST_ID was not found"
+              exit 1
+            fi
+            sleep 15
+          done
           echo "$REPORT"
-          if [ -z "$REPORT" ] || [ "$REPORT" = "None" ]; then
-            echo "Cold start span test failed! The REPORT log of $REQUEST_ID was not found"
-            exit 1
-          fi
           if [[ "$REPORT" != *"Init Duration"* ]]; then
             echo "::notice::POST /notify was a warm start, so the cold start span test was skipped"
             exit 0
           fi
 
-          if jq -e --arg name "init $FUNCTION_NAME" \
-            '[.. | objects | select(has("spanId") and .name == $name)] | length > 0' trace.json > /dev/null; then
-            echo "Cold start span test passed!"
-          else
-            echo "Cold start span test failed! \"init $FUNCTION_NAME\" is not in the trace $TRACE_ID"
-            exit 1
-          fi
+          # 初期化の span は、実行の span より遅れて届くことがある
+          until jq -e --arg name "init $FUNCTION_NAME" \
+            '[.. | objects | select(has("spanId") and .name == $name)] | length > 0' trace.json > /dev/null; do
+            if [ "$(date +%s)" -ge "$DEADLINE" ]; then
+              echo "Cold start span test failed! \"init $FUNCTION_NAME\" is not in the trace $TRACE_ID"
+              exit 1
+            fi
+            sleep 15
+            curl -s -o trace.json \
+              -H "Authorization: $TEMPO_AUTH" -H "Accept: application/json" \
+              "$TEMPO_URL/api/v2/traces/$TRACE_ID"
+          done
+          echo "Cold start span test passed!"
 
       # 正常系の delete は各テストのステップで検証済み。
       # ここはテスト途中で失敗したときの後片付け用なので失敗を無視する
@@ -454,7 +504,7 @@ jobs:
         run: uv run oshirase --env "$ENV" delete "ci-${{ github.run_id }}" || true
 
       - name: Cleanup scheduler fire test
-        if: always() && steps.config.outputs.env == 'dev'
+        if: always() && steps.fire-test.outputs.run == 'true'
         run: uv run oshirase --env dev delete "ci-fire-${{ github.run_id }}" || true
 
       - name: Test GET /docs
