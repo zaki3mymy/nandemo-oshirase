@@ -33,6 +33,8 @@
 
             # terraform コードのポリシーチェック
             conftest
+            # 秘密情報の検査（pre-commit と CI で使う）
+            gitleaks
           ];
 
           # 開発環境に入ったときに、pre-commit のフックを入れる（入っていれば何もしない）
