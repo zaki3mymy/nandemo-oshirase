@@ -70,8 +70,12 @@ repos:
 
       - id: conftest-check-terraform-policy
         name: Check terraform policy
-        entry: conftest test --parser hcl2 --combine --policy tf/policy
+        # ポリシーを変えたときも既存の .tf 全体を検査し直すため、変更ファイルではなく
+        # git 管理下の .tf をすべて渡す。tf/ ディレクトリを渡すと .terraform/ の中の
+        # modules.json まで hcl2 で読まれて失敗するため、git ls-files で絞る。
+        entry: bash -c 'conftest test --parser hcl2 --combine --policy tf/policy $(git ls-files "tf/*.tf")'
         language: system
-        files: ^tf/.*/.*\.tf
+        files: ^tf/(.*\.tf|policy/.*\.rego)$
+        pass_filenames: false
 
 default_install_hook_types: [pre-commit]
