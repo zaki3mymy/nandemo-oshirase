@@ -55,27 +55,11 @@ repos:
         language: system
         files: ^\.github/workflows/.*\.ya?ml$
 
-      - id: conftest-fmt-check
-        name: Check rego format
-        entry: conftest fmt --check
-        language: system
-        files: ^tf/policy/.*\.rego$
-
-      - id: conftest-verify
-        name: Unit test for rego
-        entry: conftest verify --policy tf/policy
-        language: system
-        files: ^tf/policy/.*\.rego$
-        pass_filenames: false
-
-      - id: conftest-check-terraform-policy
-        name: Check terraform policy
-        # ポリシーを変えたときも既存の .tf 全体を検査し直すため、変更ファイルではなく
-        # git 管理下の .tf をすべて渡す。tf/ ディレクトリを渡すと .terraform/ の中の
-        # modules.json まで hcl2 で読まれて失敗するため、git ls-files で絞る。
-        entry: bash -c 'conftest test --parser hcl2 --combine --policy tf/policy $(git ls-files "tf/*.tf")'
-        language: system
-        files: ^tf/(.*\.tf|policy/.*\.rego)$
-        pass_filenames: false
+  # actions にはタグがないので、main のコミットの SHA で固定する
+  # （pre-commit autoupdate --bleeding-edge --freeze --repo https://github.com/zaki3mymy/actions で上げる）
+  - repo: https://github.com/zaki3mymy/actions
+    rev: 26ac19778a27d1ac64869bfcc26d28d93a8ac2e7
+    hooks:
+      - id: terraform-file-layout
 
 default_install_hook_types: [pre-commit]
