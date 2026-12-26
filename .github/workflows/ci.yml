@@ -23,6 +23,7 @@ jobs:
       pull-requests: read # PR の変更ファイルの一覧を取るため
     outputs:
       code: ${{ steps.filter.outputs.code }}
+      all_files: ${{ steps.filter.outputs.all_files }}
 
     steps:
       - name: Check changed files
@@ -33,12 +34,14 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "all_files=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # 名前を変えたファイルは、変更前の名前も判定に入れる（src から外へ移した場合など）
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
             --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/files.txt"
           code=false
+          all_files=false
           while IFS= read -r f; do
             case "$f" in
               src/* | tests/* | tf/* | scripts/* | .github/workflows/* | \
@@ -48,8 +51,16 @@ jobs:
                 code=true
                 ;;
             esac
+            # 検査の決まり（フックとそのバージョン）やツールのバージョンが変わったら、
+            # 変わっていないファイルも結果が変わりうるので、すべてのファイルを検査する
+            case "$f" in
+              .pre-commit-config.yaml | flake.nix | flake.lock)
+                all_files=true
+                ;;
+            esac
           done < "$RUNNER_TEMP/files.txt"
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+          echo "all_files=$all_files" | tee -a "$GITHUB_OUTPUT"
 
   # pre-commit は flake.nix の devShell の中で実行する（ローカルと同じ pre-commit・uv・actionlint を使う）
   pre-commit:
@@ -59,7 +70,10 @@ jobs:
     if: needs.changes.outputs.code == 'true'
 
     steps:
+      # PR では、マージコミットとその親（マージ先のブランチ）との差分で、変わったファイルだけを検査するので、親まで取る
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
 
       # flakes は既定で有効。github: の入力の取得には github.token を使う
       - name: Install Nix
@@ -119,11 +133,19 @@ jobs:
 
       # pre-commit/action は内部で Node.js 20 向けの actions/cache を使うため、直接実行する。
       # terraform は flake に入れていないので、上の setup-terraform で入れたものを使う。
-      # 単体テスト（pytest のフック）は Test with coverage のジョブで実行するので、ここでは飛ばす
+      # 単体テスト（pytest のフック）は Test with coverage のジョブで実行するので、ここでは飛ばす。
+      # PR では、手元でコミットするときと同じく、変わったファイルだけを検査する（changes ジョブの all_files を参照）
       - name: Run pre-commit
         env:
           SKIP: pytest
-        run: nix develop -c pre-commit run --all-files --show-diff-on-failure --color=always
+          ALL_FILES: ${{ needs.changes.outputs.all_files }}
+        run: |
+          if [ "$ALL_FILES" = "true" ]; then
+            target=(--all-files)
+          else
+            target=(--from-ref HEAD^1 --to-ref HEAD)
+          fi
+          nix develop -c pre-commit run "${target[@]}" --show-diff-on-failure --color=always
 
       # uv のキャッシュから、CI で取り直したほうが速いもの（ビルド済みの wheel 以外）を消してから保存する
       - name: Prune uv cache
