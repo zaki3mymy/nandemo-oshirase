@@ -481,6 +481,9 @@ jobs:
             }
 
             let body = `## Terraform Plan (${process.env.TF_ENV})\n\n`
+            // Claude のレビュー（claude-review.yml）が、レビューするコミットの plan かを確かめるのに使う。
+            // context.sha はマージコミットなので、PR のブランチのコミットと比べられない
+            body += `対象のコミット: ${context.payload.pull_request.head.sha}\n\n`
             if (process.env.PLAN_OUTCOME !== 'success') {
               body += ':x: **plan に失敗しました。**\n\n'
             }
