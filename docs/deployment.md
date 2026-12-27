@@ -16,6 +16,7 @@ API Gateway がログを CloudWatch Logs に書くためのロールは、AWS �
 | `TERRAFORM_STATE_BUCKET` | Terraform state用S3バケット名 |
 | `GRAFANA_TEMPO_URL` | Tempo の API の URL（Environment `develop` だけ） |
 | `GRAFANA_TEMPO_AUTH` | Tempo の API の Authorization ヘッダーの値（Environment `develop` だけ） |
+| `CLAUDE_CODE_OAUTH_TOKEN` | [Claude による PR のレビュー](development.md#claude-による-pr-のレビュー)で使うトークン。`claude setup-token` で発行する |
 
 `GRAFANA_TEMPO_URL`・`GRAFANA_TEMPO_AUTH` は、dev の CD のスモークテストが、POST /notify の呼び出しのトレースにコールドスタートの初期化の span が入っているかを Tempo で確かめるのに使います。トークンのスコープは `traces:read` だけです。
 
