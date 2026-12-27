@@ -1,0 +1,36 @@
+name: Auto-merge check
+
+# 人が作った PR を自動でマージしてよいかを判定し、PR のコメントに表示する（マージはしない）。
+# 条件は .github/scripts/auto_merge_check.py にある。
+#
+# pull_request ではなく workflow_run で動かす。PR のブランチのスクリプトを使うと、PR の中で条件を緩められるため
+# （workflow_run では、デフォルトブランチのワークフローとスクリプトが使われる）
+on:
+  workflow_run:
+    workflows: [CI, Claude review]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: auto-merge-check
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    name: Auto-merge check
+    # PR に「@claude review」以外のコメントが付いたときは、レビューがスキップされて終わる。判定は変わらない
+    if: github.event.workflow_run.conclusion != 'skipped'
+    permissions:
+      contents: read
+      checks: read # CI の結果を読むため
+      pull-requests: write # 判定をコメントするため
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # 開いている PR をすべて判定する。コメントで起動したレビューでは、workflow_run に PR の番号が入らないため
+      - name: Judge open pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/auto_merge_check.py
