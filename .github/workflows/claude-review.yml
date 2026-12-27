@@ -93,6 +93,7 @@ jobs:
             echo "::error::Claude did not return a review"
             exit 1
           fi
+          RESULT=$(jq '.summary = "## Claude Review\n\n" + .summary' <<< "$RESULT")
           # レビューの間にプッシュされても行がずれないように、レビューしたコミットに付ける
           commit=$(git rev-parse HEAD)
           url="repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews"
