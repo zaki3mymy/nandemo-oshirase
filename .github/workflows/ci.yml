@@ -47,7 +47,7 @@ jobs:
           all_files=false
           while IFS= read -r f; do
             case "$f" in
-              src/* | tests/* | tf/* | scripts/* | .github/workflows/* | \
+              src/* | tests/* | tf/* | scripts/* | .github/workflows/* | .github/scripts/* | \
               openapi.yaml | Containerfile | pyproject.toml | uv.lock | \
               .pre-commit-config.yaml | .python-version | flake.nix | flake.lock)
                 echo "matched: $f"
