@@ -21,7 +21,7 @@ jobs:
   review:
     runs-on: ubuntu-latest
     name: Review
-    # フォークの PR には Secrets が渡されず失敗するので、起動しない
+    # フォークの PR には Secrets が渡されず失敗するので、起動しない（コメントで起動したときは、最初のステップで調べる）
     if: >-
       (github.event_name == 'pull_request'
         && github.event.pull_request.user.type != 'Bot'
@@ -41,10 +41,25 @@ jobs:
       PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
 
     steps:
-      # issue_comment ではデフォルトブランチがチェックアウトされるので、PR のブランチの先頭を指定する
+      # issue_comment のイベントには PR のブランチの情報がなく、上の if ではフォークを除けないので、API で調べる。
+      # issue_comment では Secrets が渡されるため、フォークのコードをチェックアウトすると、他人のコードを Secrets と同じジョブに置くことになる
+      - name: Reject pull requests from forks
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
+          if [ "$(jq -r '.head.repo.full_name' <<< "$pr")" != "$GITHUB_REPOSITORY" ]; then
+            echo "::error::Pull requests from forks are not reviewed"
+            exit 1
+          fi
+          echo "head_sha=$(jq -r '.head.sha' <<< "$pr")" >> "$GITHUB_OUTPUT"
+
+      # issue_comment ではデフォルトブランチがチェックアウトされるので、PR のコミットを指定する。
+      # refs/pull/N/head にしないのは、調べたあとにプッシュされたコードに差し替わるのを防ぐため
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/pull/${{ env.PR_NUMBER }}/head
+          ref: ${{ steps.pr.outputs.head_sha }}
 
       # 公式の code-review プラグインは、下書きの PR と、Claude がコメント済みの PR をレビューしないので使わない
       - name: Review the pull request
