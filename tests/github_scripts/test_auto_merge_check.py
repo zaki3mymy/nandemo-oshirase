@@ -1,5 +1,6 @@
+import auto_merge_check
 import pytest
-from auto_merge_check import judge, render
+from auto_merge_check import judge, main, render
 
 HEAD = "a" * 40
 CI_OK = [{"status": "completed", "conclusion": "success"}]
@@ -21,6 +22,38 @@ def verdict(files=("src/a.py",), checks=CI_OK, reviews=None):
 
 AUTO = "🟢 自動でよい"
 HUMAN = "👀 人が見る"
+
+
+@pytest.fixture
+def fake_github(monkeypatch):
+    """src だけを変え、CI もレビューも済んだ PR が1つ開いている GitHub の代わり。"""
+    state = {"comments": [], "minimized": [], "reviews": [review()]}
+
+    def gh(path, *args):
+        if path == "graphql":
+            state["minimized"].append(args[-1].removeprefix("id="))
+        elif args:
+            add_comment(state, "github-actions[bot]", args[-1].removeprefix("body="))
+        elif "/issues/" in path:
+            return list(state["comments"])
+        elif "/files" in path:
+            return [{"filename": "src/a.py"}]
+        elif "/reviews" in path:
+            return state["reviews"]
+        elif "/check-runs" in path:
+            return {"check_runs": CI_OK}
+        else:
+            return [{"number": 1, "user": {"type": "User"}, "head": {"sha": HEAD}}]
+
+    monkeypatch.setattr(auto_merge_check, "_gh", gh)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setattr("sys.argv", ["auto_merge_check.py"])
+    return state
+
+
+def add_comment(state, login, body):
+    node_id = f"node{len(state['comments'])}"
+    state["comments"].append({"user": {"login": login}, "body": body, "node_id": node_id})
 
 
 def test_auto_when_every_condition_is_met():
@@ -86,3 +119,22 @@ def test_comment_shows_the_failed_condition_and_the_commit():
     body = render(HEAD, judge(HEAD, ["tf/a.tf", "src/a.py"], CI_OK, [review()]))
     assert "- ❌ 人が見るファイルを変えている：`tf/a.tf`" in body
     assert f"対象のコミット: {HEAD}" in body
+
+
+def test_new_verdict_is_posted_and_only_the_previous_verdicts_are_folded(fake_github):
+    add_comment(fake_github, "someone", "<!-- auto-merge-check --> 引用")
+    add_comment(fake_github, "github-actions[bot]", "<!-- terraform-plan:dev -->")
+    main()
+    fake_github["reviews"] = []
+    main()
+
+    assert AUTO in fake_github["comments"][2]["body"]
+    assert HUMAN in fake_github["comments"][3]["body"]
+    assert fake_github["minimized"] == ["node2"]
+
+
+def test_nothing_is_posted_when_the_verdict_has_not_changed(fake_github):
+    main()
+    main()
+    assert len(fake_github["comments"]) == 1
+    assert fake_github["minimized"] == []

@@ -31,8 +31,8 @@ jobs:
     uses: ./.github/workflows/ci.yml
     secrets: inherit
     # 再利用ワークフローのジョブは、呼び出し元が許可した以上の権限を要求できない。
-    # ci.yml の terraform-plan ジョブが pull-requests: write を要求するため、ここで許可する
-    # （CD では terraform-plan は実行されないが、権限のチェックは起動時に行われる）
+    # ci.yml の terraform-plan-comment ジョブが pull-requests: write を要求するため、ここで許可する
+    # （CD では terraform-plan-comment は実行されないが、権限のチェックは起動時に行われる）
     permissions:
       id-token: write
       contents: read
