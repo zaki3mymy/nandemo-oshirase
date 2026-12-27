@@ -114,7 +114,6 @@ class WebhookBody(TypedDict):
 
 
 def parse_request(event: LambdaEvent) -> NotifyRequest:
-    """Parse Lambda event and extract messages and the dry_run flag."""
     body = event.get("body")
     if not body:
         raise ValueError("Invalid JSON: empty body")

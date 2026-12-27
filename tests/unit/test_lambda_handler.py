@@ -437,7 +437,6 @@ class TestLambdaHandlerDryRun:
                 )
 
     def test_normal_send_does_not_set_dry_run_attribute(self):
-        """通常の送信では notify.dry_run の属性を付けない"""
         event: LambdaEvent = {"body": json.dumps({"message": "Hello"})}
 
         with patch.dict(

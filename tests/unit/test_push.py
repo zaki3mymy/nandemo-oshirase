@@ -46,7 +46,6 @@ class TestPushMessages:
 
             result = push_messages(messages, "test_token", "test_user_id")
 
-            # LINE API のレスポンスの本文をそのまま返す
             assert result == {"statusCode": 200, "body": '{"sentMessages": [{"id": "1"}]}'}
             mock_urlopen.assert_called_once()
 
