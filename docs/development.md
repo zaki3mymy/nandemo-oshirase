@@ -168,7 +168,7 @@ uv run mutmut results                                                     # surv
 
 ## Claude による PR のレビュー
 
-develop への PR を作ると（下書きも含む）、Claude がレビューし、指摘をインラインコメントで付けます（`.github/workflows/claude-review.yml`）。観点と重要度は [REVIEW.md](../REVIEW.md) で決めています。
+develop への PR を作ると（下書きも含む）、Claude がレビューし、まとめとインラインコメントを1つのレビューとして付けます（`.github/workflows/claude-review.yml`）。観点と重要度は [REVIEW.md](../REVIEW.md) で決めています。
 
 - 自動で動くのは、PR を作ったときの1回だけです。修正したあとにもう一度レビューしてほしいときは、リポジトリのオーナーが PR に `@claude review` とコメントします。
 - 指摘は、直すか、直さない理由を返信して、スレッドを解決します。
