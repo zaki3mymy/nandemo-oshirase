@@ -97,6 +97,17 @@ paths:
                 properties:
                   error:
                     type: string
+        "502":
+          description: >-
+            LINE との接続に失敗した。
+            同じリクエストを再送してよい（二重に送らない条件は 200 の説明のとおり）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
         "504":
           description: >-
             LINE から応答がなく、送信されたか分からない。

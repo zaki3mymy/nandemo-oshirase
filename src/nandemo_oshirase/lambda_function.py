@@ -21,8 +21,9 @@ _log_level = logging.getLevelNamesMapping().get(
 )
 logger.setLevel(_log_level)
 
-# LINE API の応答を待つ最大の時間。Lambda のタイムアウトで強制終了されると、エラーのログも
-# 失敗の件数も残らないので、認証情報の読み込みとログの flush の時間を残して打ち切る
+# LINE API から応答がないときに打ち切る時間。Lambda のタイムアウトで強制終了されると、エラーのログも
+# 失敗の件数も残らないため。接続や受信の1回ごとにかかり、リクエスト全体の上限ではないので、
+# 遅い応答が何バッチも続くと、Lambda のタイムアウトに達しうる
 LINE_API_TIMEOUT_SECONDS = 10
 # 実行の終わりにログを flush するときに待つ最大の時間。送り先は同じ実行環境の Collector（localhost）
 LOG_FLUSH_TIMEOUT_MILLIS = 5000
