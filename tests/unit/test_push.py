@@ -1,8 +1,15 @@
 import json
 import os
+from http.client import IncompleteRead, RemoteDisconnected
 from unittest.mock import MagicMock, patch
 
-from nandemo_oshirase.lambda_function import LineMessage, push_messages
+import pytest
+
+from nandemo_oshirase.lambda_function import (
+    LINE_API_TIMEOUT_SECONDS,
+    LineMessage,
+    push_messages,
+)
 
 
 class TestPushMessages:
@@ -107,3 +114,31 @@ class TestPushMessages:
 
             expected = {"statusCode": 502, "body": json.dumps({"error": "Connection refused"})}
             assert result == expected
+
+    @pytest.mark.parametrize(
+        ("stops_at", "error", "status", "message"),
+        [
+            ("waiting for the response", TimeoutError("timed out"), 504, "LINE API timed out"),
+            ("reading the body", TimeoutError("timed out"), 504, "LINE API timed out"),
+            ("waiting for the response", RemoteDisconnected("closed"), 502, "closed"),
+            ("reading the body", ConnectionResetError("reset"), 502, "reset"),
+            ("reading the body", IncompleteRead(b"{}"), 502, "IncompleteRead(2 bytes read)"),
+        ],
+    )
+    def test_push_messages_returns_error_when_connection_fails_after_sending(
+        self, stops_at, error, status, message
+    ):
+        messages: list[LineMessage] = [{"type": "text", "text": "Hello"}]
+
+        with patch("nandemo_oshirase.lambda_function.urllib.request.urlopen") as mock_urlopen:
+            if stops_at == "reading the body":
+                response = mock_urlopen.return_value.__enter__.return_value
+                response.read.side_effect = error
+                mock_urlopen.return_value.__exit__.return_value = False
+            else:
+                mock_urlopen.side_effect = error
+
+            result = push_messages(messages, "test_token", "test_user_id")
+
+        assert result == {"statusCode": status, "body": json.dumps({"error": message})}
+        assert mock_urlopen.call_args.kwargs["timeout"] == LINE_API_TIMEOUT_SECONDS
