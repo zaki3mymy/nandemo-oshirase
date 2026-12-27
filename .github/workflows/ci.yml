@@ -312,6 +312,7 @@ jobs:
     outputs:
       # plan に差分があるか（true / false）。自動マージの判定に使う
       has_changes: ${{ steps.plan.outputs.has_changes }}
+      env: ${{ steps.config.outputs.env }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -535,7 +536,7 @@ jobs:
         if: hashFiles('plan-comment.md') != ''
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          TF_ENV: ${{ github.base_ref == 'main' && 'prod' || 'dev' }}
+          TF_ENV: ${{ needs.terraform-plan.outputs.env }}
         with:
           script: |
             const fs = require('fs')
