@@ -1,58 +1,75 @@
 repos:
--   repo: https://github.com/pre-commit/pre-commit-hooks
+  - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
     hooks:
-    -   id: trailing-whitespace
-    -   id: end-of-file-fixer
-    -   id: mixed-line-ending
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
         args: [--fix=lf]
 
--   repo: local
+  # コミットする変更（ステージした変更）に、秘密情報がないかを検査する。gitleaks は flake.nix で入れる。
+  # ステージした変更だけを見るので、CI では使わず、ci.yml の gitleaks のジョブで検査する
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
     hooks:
-    -   id: ruff-check
+      - id: gitleaks-system
+        # gitleaks の定義では gitleaks-system にだけ pass_filenames: false がなく、
+        # ファイル名が引数に付いて gitleaks git が失敗するので、ここで付ける
+        pass_filenames: false
+
+  - repo: local
+    hooks:
+      - id: ruff-check
         name: Ruff check
         entry: uv run ruff check --fix
         language: system
         types: [python]
 
-    -   id: ruff-format
+      - id: ruff-format
         name: Ruff format
         entry: uv run ruff format
         language: system
         types: [python]
 
-    -   id: type-check
+      - id: type-check
         name: Type check with ty
         entry: uv run ty check src/ tests/
         language: system
         types: [python]
         pass_filenames: false
 
-    -   id: pytest
+      - id: pytest
         name: Run tests
         entry: uv run pytest
         language: system
         types: [python]
         pass_filenames: false
 
-    -   id: terraform-fmt
+      - id: terraform-fmt
         name: Terraform format
         entry: terraform fmt -check -recursive tf/
         language: system
         files: \.tf$
         pass_filenames: false
 
-    -   id: terraform-validate
+      - id: terraform-validate
         name: Terraform validate
         entry: bash -c 'terraform -chdir=tf/envs/prod validate && terraform -chdir=tf/envs/dev validate'
         language: system
         files: \.tf$
         pass_filenames: false
 
-    -   id: actionlint
+      - id: actionlint
         name: Lint GitHub Actions workflows
         entry: actionlint
         language: system
         files: ^\.github/workflows/.*\.ya?ml$
+
+  # actions にはタグがないので、main のコミットの SHA で固定する
+  # （pre-commit autoupdate --bleeding-edge --freeze --repo https://github.com/zaki3mymy/actions で上げる）
+  - repo: https://github.com/zaki3mymy/actions
+    rev: 785e673a4f1966b365aea3bf587dbfd952e91453
+    hooks:
+      - id: terraform-file-layout
 
 default_install_hook_types: [pre-commit]

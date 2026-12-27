@@ -12,8 +12,8 @@ from dataclasses import dataclass
 from typing import Any, NamedTuple, NotRequired, TypedDict, TypeIs
 
 from opentelemetry import metrics, trace
-from opentelemetry._logs import get_logger_provider
-from opentelemetry.sdk._logs import LoggerProvider
+from opentelemetry.logs import get_logger_provider
+from opentelemetry.sdk.logs import LoggerProvider
 
 logger = logging.getLogger(__name__)
 _log_level = logging.getLevelNamesMapping().get(

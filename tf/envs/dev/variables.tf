@@ -1,7 +1,7 @@
 variable "line_parameter_prefix" {
-  description = "SSM Parameter Store path prefix that holds line_channel_token and line_user_id"
+  description = "SSM Parameter Store path prefix that holds line-channel-token and line-user-id"
   type        = string
-  default     = "/app/nandemo_oshirase/dev"
+  default     = "/app/nandemo-oshirase/dev"
 }
 
 variable "project_name" {

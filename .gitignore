@@ -53,6 +53,9 @@ src/nandemo_oshirase/docs.html
 # Local development secrets
 .env.local
 
+# Claude Code の個人用の設定（許可するコマンドは、人や端末ごとに違う）
+.claude/settings.local.json
+
 # Hypothesis
 .hypothesis/
 

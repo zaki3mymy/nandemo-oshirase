@@ -4,7 +4,7 @@ name: Back-merge main into develop
 #
 # - 本番のリリース後に CD（cd.yml）から呼ぶ。手で動かすこともできる（workflow_dispatch）
 # - PR の作成とマージは、取り込み専用の GitHub App のトークンで行う（BACK_MERGE_APP_CLIENT_ID / BACK_MERGE_APP_PRIVATE_KEY）。
-#   この App は develop の ruleset の対象外（bypass_mode = "exempt"。zaki3mymy/account-baseline で設定）なので、
+#   この App は develop の ruleset の対象外（bypass_mode = "exempt"）なので、
 #   スカッシュだけに制限している develop にも、マージコミットでマージできる
 on:
   workflow_call:

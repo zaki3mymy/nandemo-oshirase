@@ -87,7 +87,7 @@ jobs:
 
       - name: Configure AWS credentials
         id: aws
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
@@ -95,7 +95,7 @@ jobs:
           mask-aws-account-id: true
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
 
@@ -191,9 +191,16 @@ jobs:
     runs-on: ubuntu-latest
     name: Smoke test
     environment: ${{ github.ref_name == 'main' && 'prod' || 'develop' }}
+    permissions:
+      id-token: write
+      contents: read
+      actions: read # 最後に成功した CD のコミットを調べるため
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # 最後に成功した CD のコミットと比べるため、すべての履歴を取る
+          fetch-depth: 0
 
       - name: Set environment config
         id: config
@@ -211,14 +218,14 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
           mask-aws-account-id: true
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
 
@@ -262,8 +269,10 @@ jobs:
 
       # dev・本番とも dry run で呼び出し、LINE には送信しない。API キー・API Gateway・Lambda・
       # LINE の認証情報の読み込みと、LINE の validate API によるトークンの確認までを行う。
-      # LINE の送信には月の上限（無料プランは 200 通）があり、デプロイのたびに送ると使い切ってしまうため
+      # LINE の送信には月の上限（無料プランは 200 通）があり、デプロイのたびに送ると使い切ってしまうため。
+      # traceparent でトレース ID を決めて送り、あとのステップで Tempo からこの呼び出しのトレースを取る
       - name: Test POST /notify
+        id: notify
         env:
           PAYLOAD: '{"message": "GitHub Actions deployment completed!", "dry_run": true}'
           EXPECTED: "Dry run: would send 1 message(s)"
@@ -272,8 +281,16 @@ jobs:
           API_KEY=$(cd ${{ steps.config.outputs.tf_dir }} && terraform output -raw api_key)
           echo "::add-mask::$API_KEY"
 
+          TRACE_ID=$(openssl rand -hex 16)
+          echo "Trace ID: $TRACE_ID"
+          {
+            echo "trace_id=$TRACE_ID"
+            echo "start_ms=$(( $(date +%s) * 1000 ))"
+          } >> "$GITHUB_OUTPUT"
+
           HTTP_STATUS=$(curl -s -o response.json -w "%{http_code}" -X POST "$API_ENDPOINT" \
             -H "x-api-key: $API_KEY" \
+            -H "traceparent: 00-$TRACE_ID-$(openssl rand -hex 8)-01" \
             -H "Content-Type: application/json" \
             -d "$PAYLOAD")
 
@@ -322,9 +339,42 @@ jobs:
           uv run oshirase --env "$ENV" disable "$NAME"
           uv run oshirase --env "$ENV" delete "$NAME"
 
+      # スケジューラーの発火のテストは数分かかるので、Lambda やスケジューラーの動きが変わりうる変更があるときだけ動かす。
+      # Lambda は /docs のバージョンのためにデプロイのたびに更新されるので、Lambda の更新の有無では決められない。
+      # 直前のコミットではなく最後に成功した CD のコミットと比べ、キャンセル・失敗した CD の変更も見落とさないようにする。
+      # 手動の CD のときと、比べられなかったときは動かす
+      - name: Decide whether to run the scheduler fire test
+        id: fire-test
+        if: steps.config.outputs.env == 'dev'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          FIRE_TEST_PATHS=(
+            "src/**"
+            "tf/**"
+            "scripts/build-otel-instrumentations-layer.py"
+            ".github/workflows/cd.yml"
+          )
+          run=true
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "Run: started manually"
+          elif ! base_sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cd.yml/runs?branch=$GITHUB_REF_NAME&status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // empty') || [ -z "$base_sha" ]; then
+            echo "Run: could not find the last successful CD"
+          elif ! changed=$(git diff --name-only --no-renames "$base_sha" "$GITHUB_SHA" -- "${FIRE_TEST_PATHS[@]/#/:(glob)}"); then
+            echo "Run: could not compare with $base_sha"
+          elif [ -n "$changed" ]; then
+            echo "Run: changed since the last successful CD ($base_sha)"
+            echo "$changed"
+          else
+            run=false
+            echo "::notice::Skipped the scheduler fire test: no related changes since the last successful CD ($base_sha)"
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
       # スケジュールから Lambda が呼ばれ、メッセージを確認できるところまでを確かめる。
       - name: Smoke test scheduler fires Lambda
-        if: steps.config.outputs.env == 'dev'
+        if: steps.fire-test.outputs.run == 'true'
         run: |
           NAME="ci-fire-${{ github.run_id }}"
           START_MS=$(( $(date +%s) * 1000 ))
@@ -374,6 +424,77 @@ jobs:
             exit 1
           fi
 
+      # POST /notify の呼び出しのトレースに、コールドスタートの初期化の span（init <関数名>）が入っていることを確かめる。
+      # Collector の coldstart processor は、実行の span の faas.invocation_id を見て初期化の span を実行のトレースに入れる。
+      # Python の計装の更新で属性の名前が変わったときに、何も言わずに入らなくなったことがある
+      # （src/nandemo_oshirase/collector.yaml の attributes/faas_invocation_id）。
+      # POST /notify はデプロイのあとの最初の呼び出しなので、ふつうはコールドスタートになる。ただし、Lambda が
+      # 更新されなかったとき（このジョブだけを再実行したときなど）はウォームスタートになり、初期化の span はできない。
+      # そのため、Lambda のログの REPORT 行に Init Duration があるとき（コールドスタートだったとき）だけ確かめる。
+      # スケジューラーの発火のテストを飛ばすと、呼び出しのすぐあとになる。トレースとログは遅れて届くので、届くまで待つ
+      - name: Test the cold start span is in the trace
+        if: steps.config.outputs.env == 'dev'
+        env:
+          TEMPO_URL: ${{ secrets.GRAFANA_TEMPO_URL }}
+          TEMPO_AUTH: ${{ secrets.GRAFANA_TEMPO_AUTH }}
+          TRACE_ID: ${{ steps.notify.outputs.trace_id }}
+          START_MS: ${{ steps.notify.outputs.start_ms }}
+          FUNCTION_NAME: dev-nandemo-oshirase-function
+        run: |
+          DEADLINE=$(( $(date +%s) + 120 ))
+          while true; do
+            HTTP_STATUS=$(curl -s -o trace.json -w "%{http_code}" \
+              -H "Authorization: $TEMPO_AUTH" -H "Accept: application/json" \
+              "$TEMPO_URL/api/v2/traces/$TRACE_ID")
+            # 実行の span（名前は関数名）の、呼び出しの ID（Lambda のリクエスト ID）
+            if [ "$HTTP_STATUS" = "200" ]; then
+              REQUEST_ID=$(jq -r --arg name "$FUNCTION_NAME" '
+                [.. | objects | select(has("spanId") and .name == $name)
+                  | .attributes[]? | select(.key == "faas.invocation_id" or .key == "faas.invocation.id")
+                  | .value.stringValue] | first // empty' trace.json)
+              [ -n "$REQUEST_ID" ] && break
+            fi
+            if [ "$(date +%s)" -ge "$DEADLINE" ]; then
+              echo "Cold start span test failed! The trace was not found in Tempo (status: $HTTP_STATUS)"
+              exit 1
+            fi
+            sleep 15
+          done
+          echo "Found the trace (request id: $REQUEST_ID)"
+
+          while true; do
+            REPORT=$(aws logs filter-log-events \
+              --log-group-name "/aws/lambda/$FUNCTION_NAME" \
+              --start-time "$START_MS" \
+              --filter-pattern '"REPORT RequestId: '"$REQUEST_ID"'"' \
+              --query 'events[0].message' --output text)
+            [ -n "$REPORT" ] && [ "$REPORT" != "None" ] && break
+            if [ "$(date +%s)" -ge "$DEADLINE" ]; then
+              echo "Cold start span test failed! The REPORT log of $REQUEST_ID was not found"
+              exit 1
+            fi
+            sleep 15
+          done
+          echo "$REPORT"
+          if [[ "$REPORT" != *"Init Duration"* ]]; then
+            echo "::notice::POST /notify was a warm start, so the cold start span test was skipped"
+            exit 0
+          fi
+
+          # 初期化の span は、実行の span より遅れて届くことがある
+          until jq -e --arg name "init $FUNCTION_NAME" \
+            '[.. | objects | select(has("spanId") and .name == $name)] | length > 0' trace.json > /dev/null; do
+            if [ "$(date +%s)" -ge "$DEADLINE" ]; then
+              echo "Cold start span test failed! \"init $FUNCTION_NAME\" is not in the trace $TRACE_ID"
+              exit 1
+            fi
+            sleep 15
+            curl -s -o trace.json \
+              -H "Authorization: $TEMPO_AUTH" -H "Accept: application/json" \
+              "$TEMPO_URL/api/v2/traces/$TRACE_ID"
+          done
+          echo "Cold start span test passed!"
+
       # 正常系の delete は各テストのステップで検証済み。
       # ここはテスト途中で失敗したときの後片付け用なので失敗を無視する
       - name: Cleanup oshirase CLI smoke test
@@ -383,7 +504,7 @@ jobs:
         run: uv run oshirase --env "$ENV" delete "ci-${{ github.run_id }}" || true
 
       - name: Cleanup scheduler fire test
-        if: always() && steps.config.outputs.env == 'dev'
+        if: always() && steps.fire-test.outputs.run == 'true'
         run: uv run oshirase --env dev delete "ci-fire-${{ github.run_id }}" || true
 
       - name: Test GET /docs

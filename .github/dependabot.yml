@@ -1,5 +1,4 @@
 # Dependabot のバージョンアップデート（新しいバージョンが出たら更新 PR を作る）
-# 脆弱性の修正 PR（security updates）は zaki3mymy/github の Terraform で有効にしている
 # PR の向き先は既定でデフォルトブランチ（develop）
 #
 # PR のタイトル（コミットメッセージ）は commit-message で Conventional Commits の形に固定する。
@@ -47,6 +46,10 @@ updates:
       - "/tf/envs/prod"
     schedule:
       interval: "weekly"
+    # 新しいバージョンが出てから7日待って PR を作る。不正なリリースが出ても、見つかって取り下げられる前に
+    # 自動マージで取り込まないようにする（2026年12月の HashiCorp の CI へのサプライチェーン攻撃を受けて付けた）
+    cooldown:
+      default-days: 7
     groups:
       terraform-providers:
         patterns: ["*"]
@@ -56,10 +59,12 @@ updates:
       include: "scope"
 
   # 開発のツール（flake.lock の入力。nixpkgs を進めると uv・nodejs などがまとめて新しくなる）
+  # 本番には関係しない開発用のツールだけなので、月次にする。
+  # 進めるたびにローカルと CI（Nix ストアのキャッシュのキーが変わる）でツールのダウンロードし直しが走るため
   - package-ecosystem: "nix"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     commit-message:
       prefix: "chore"
       prefix-development: "chore"

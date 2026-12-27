@@ -5,8 +5,8 @@ from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
 import pytest
-from opentelemetry._logs._internal import ProxyLoggerProvider
-from opentelemetry.sdk._logs import LoggerProvider
+from opentelemetry.logs import NoOpLoggerProvider
+from opentelemetry.sdk.logs import LoggerProvider
 
 from nandemo_oshirase.lambda_function import (
     LOG_FLUSH_TIMEOUT_MILLIS,
@@ -520,12 +520,13 @@ class TestLambdaHandlerFlushLogs:
         provider.force_flush.assert_called_once()
 
     def test_skips_flush_without_sdk(self):
-        # SDK が設定されていないときは、API の ProxyLoggerProvider が返る
+        # SDK が設定されていないときは、API の（SDK の LoggerProvider ではない）プロバイダーが返る。
+        # 実際に返る ProxyLoggerProvider は公開されていないので、公開の NoOpLoggerProvider で代える
         event: LambdaEvent = {"httpMethod": "POST", "path": "/webhook", "body": '{"events": []}'}
 
         with patch(
             "nandemo_oshirase.lambda_function.get_logger_provider",
-            return_value=ProxyLoggerProvider(),
+            return_value=NoOpLoggerProvider(),
         ):
             result = lambda_handler(event, None)
 
