@@ -172,7 +172,6 @@ jobs:
           api_id=${api_id%%.*}
           if [[ -n "$endpoint" && "$api_id" != "$endpoint" ]]; then
             echo "::add-mask::$api_id"
-            echo "api_id=$api_id" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Terraform Apply
