@@ -54,10 +54,11 @@ jobs:
                 code=true
                 ;;
             esac
-            # 検査の決まり（フックとそのバージョン）やツールのバージョンが変わったら、
+            # 検査の決まり（フックとその設定）やツール・依存のバージョンが変わったら、
             # 変わっていないファイルも結果が変わりうるので、すべてのファイルを検査する
             case "$f" in
-              .pre-commit-config.yaml | flake.nix | flake.lock)
+              .pre-commit-config.yaml | flake.nix | flake.lock | \
+              pyproject.toml | uv.lock | .python-version | tf/*.terraform.lock.hcl)
                 all_files=true
                 ;;
             esac
