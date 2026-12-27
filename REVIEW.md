@@ -20,4 +20,6 @@ Claude による PR のレビュー（[claude-review.yml](.github/workflows/clau
   - `src/nandemo_oshirase/collector.yaml` と `src/nandemo_oshirase_quota/collector.yaml`（コメント以外）
   - `cd.yml` の `on.push.paths` と `ci.yml` の `CD_PATHS`
   - API の振る舞いと、`openapi.yaml`・`docs/`
+- 外部に送るデータ（トレース、メトリクス、ログ、PR のコメントなど）や、その送り先を増やす変更：コードに書かれた項目だけでなく、ライブラリや計装が自動で付ける属性に、AWS のアカウント ID、API のホスト、ユーザー ID が入らないか。送る前に消しているか
+- コード、コメント、ドキュメント：設定を管理している非公開のリポジトリの名前を書いていないか（「リポジトリの外で管理する」のように書く）
 - PR の本文の「リスクと戻し方」：差分から分かるリスクや、revert だけでは戻らない変更が抜けていないか
