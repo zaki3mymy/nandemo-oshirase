@@ -23,6 +23,13 @@ ALLOWED_FILES = ("README.md", "openapi.yaml")
 MARKER = "<!-- auto-merge-check -->"
 BOT = "github-actions[bot]"
 MAX_LISTED_FILES = 5
+MINIMIZE = """
+mutation($id: ID!) {
+  minimizeComment(input: { subjectId: $id, classifier: OUTDATED }) {
+    minimizedComment { isMinimized }
+  }
+}
+"""
 
 
 @dataclass(frozen=True)
@@ -84,7 +91,7 @@ def main() -> None:
         body = render(head_sha, judge(head_sha, names, checks["check_runs"], reviews))
         print(f"#{number}\n{body}\n")
         if not args.dry_run:
-            _upsert_comment(repo, number, body)
+            _post_comment(repo, number, body)
 
 
 def _judge_files(files: list[str]) -> Condition:
@@ -131,13 +138,15 @@ def _judge_review(head_sha: str, reviews: list[dict[str, Any]]) -> Condition:
     return Condition(True, "Claude のレビューが最新のコミットを見ていて、指摘がない")
 
 
-def _upsert_comment(repo: str, number: int, body: str) -> None:
+def _post_comment(repo: str, number: int, body: str) -> None:
     comments = _gh_list(f"{repo}/issues/{number}/comments")
     mine = [c for c in comments if c["user"]["login"] == BOT and c["body"].startswith(MARKER)]
-    if not mine:
-        _gh(f"{repo}/issues/{number}/comments", "-f", f"body={body}")
-    elif mine[0]["body"] != body:
-        _gh(f"{repo}/issues/comments/{mine[0]['id']}", "-X", "PATCH", "-f", f"body={body}")
+    if mine and mine[-1]["body"] == body:
+        return
+    # 前のコメントを書き換えないのは、位置が変わらず、やり取りが長い PR で GitHub に隠されるため
+    _gh(f"{repo}/issues/{number}/comments", "-f", f"body={body}")
+    for comment in mine:
+        _gh("graphql", "-f", f"query={MINIMIZE}", "-f", f"id={comment['node_id']}")
 
 
 def _gh(path: str, *args: str) -> Any:
