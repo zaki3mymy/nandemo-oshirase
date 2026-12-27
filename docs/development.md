@@ -171,6 +171,7 @@ uv run mutmut results                                                     # surv
 develop への PR を作ると（下書きも含む）、Claude がレビューし、まとめとインラインコメントを1つのレビューとして付けます（`.github/workflows/claude-review.yml`）。観点と重要度は [REVIEW.md](../REVIEW.md) で決めています。
 
 - 自動で動くのは、PR を作ったときの1回だけです。修正したあとにもう一度レビューしてほしいときは、リポジトリのオーナーが PR に `@claude review` とコメントします。
+- `tf/` を変えた PR では、`## Terraform Plan` のコメントが付いたあとに `@claude review` とコメントします。自動のレビューは plan より先に終わるので、リソースの削除や作り直しを plan で確かめられないためです。
 - 指摘は、直すか、直さない理由を返信して、スレッドを解決します。
 - 必須チェックではないので、レビューが失敗してもマージできます。
 - bot（Dependabot など）の PR とリリース PR は、自動ではレビューされません。
