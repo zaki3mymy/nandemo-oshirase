@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import http.client
 import json
 import logging
 import os
@@ -195,10 +196,13 @@ def _post_line_api(
     except urllib.error.URLError as e:
         logger.error("LINE API %s connection error: %s", path, e.reason)
         return {"statusCode": 502, "body": json.dumps({"error": str(e.reason)})}
-    # 接続した後のタイムアウトは、URLError に包まれない。LINE が受け付けたかは分からない
+    # 接続した後のタイムアウトや切断は、URLError に包まれない。LINE が受け付けたかは分からない
     except TimeoutError:
         logger.error("LINE API %s timed out", path)
         return {"statusCode": 504, "body": json.dumps({"error": "LINE API timed out"})}
+    except (OSError, http.client.HTTPException) as e:
+        logger.error("LINE API %s connection lost: %s", path, e)
+        return {"statusCode": 502, "body": json.dumps({"error": str(e)})}
 
 
 @_tracer.start_as_current_span("push_messages")
