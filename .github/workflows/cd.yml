@@ -358,8 +358,7 @@ jobs:
           run=true
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
             echo "Run: started manually"
-          elif ! base_sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cd.yml/runs?branch=$GITHUB_REF_NAME&status=success&per_page=1" \
-            --jq '.workflow_runs[0].head_sha // empty') || [ -z "$base_sha" ]; then
+          elif ! base_sha=$(.github/scripts/last-successful-cd.sh) || [ -z "$base_sha" ]; then
             echo "Run: could not find the last successful CD"
           elif ! changed=$(git diff --name-only --no-renames "$base_sha" "$GITHUB_SHA" -- "${FIRE_TEST_PATHS[@]/#/:(glob)}"); then
             echo "Run: could not compare with $base_sha"
@@ -558,3 +557,59 @@ jobs:
       contents: read
     uses: ./.github/workflows/back-merge.yml
     secrets: inherit
+
+  # develop のデプロイの失敗を、マージした PR にコメントして知らせる。
+  # GitHub の失敗のメールに任せないのは、ワークフローを起動した人にしか届かず、App が自動でマージしたときに誰も気づけないため。
+  # main では動かさない。リリース PR は人がマージするのでメールが届き、戻し方も違うため
+  notify-failure:
+    needs: [ci, version, deploy, smoke-test]
+    if: ${{ failure() && github.ref_name == 'develop' }}
+    runs-on: ubuntu-latest
+    name: Notify failure
+    permissions:
+      contents: read
+      actions: read # 失敗したジョブと、最後に成功した CD のコミットを調べるため
+      pull-requests: write # PR にコメントするため
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Comment on the merged pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          failed=$(gh api --paginate "$repo/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+            --jq '.jobs[] | select(.conclusion == "failure") | "- [\(.name)](\(.html_url))"') \
+            || failed="- 取得できませんでした。実行結果を見てください"
+
+          # キャンセル・失敗した CD の変更もまとめてデプロイされるので、最後に成功した CD より後の PR をすべて挙げる。
+          # 比べられないときや、同じコミットをやり直したときは、このコミットの PR だけにする
+          base_sha=$(.github/scripts/last-successful-cd.sh) || base_sha=""
+          commits=""
+          if [ -n "$base_sha" ]; then
+            commits=$(gh api "$repo/compare/$base_sha...$GITHUB_SHA" --jq '.commits[].sha') || commits=""
+          fi
+          # gh api は失敗するとエラーの本文を標準出力に書くので、成功したときの出力だけを使う
+          prs=$(for sha in ${commits:-$GITHUB_SHA}; do
+            if pulls=$(gh api "$repo/commits/$sha/pulls" \
+              --jq ".[] | select(.merged_at != null and .base.ref == \"$GITHUB_REF_NAME\") | \"\(.merged_at) \(.number)\""); then
+              echo "$pulls"
+            fi
+          done | sed '/^$/d' | sort -ru | cut -d' ' -f2)
+          if [ -z "$prs" ]; then
+            echo "::error::Could not find the merged pull request"
+            exit 1
+          fi
+
+          # Revert のボタンが付ける題名（Revert "..."）は、題名の必須チェックに通らない
+          body="@$GITHUB_REPOSITORY_OWNER dev へのデプロイに失敗しました。
+
+          失敗したジョブ：
+          $failed
+
+          最後に成功したデプロイより後にマージされた PR（新しい順）：
+          $(awk '{ print "- #" $0 }' <<< "$prs")
+
+          - 外部の障害など、PR が原因でないとき：[実行結果]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)の「Re-run failed jobs」を押す
+          - PR が原因のとき：その PR の「Revert」を押し、題名を \`revert: ...\` に直してマージする"
+          gh api "$repo/issues/$(head -n 1 <<< "$prs")/comments" -f body="$body" --jq .html_url
