@@ -30,7 +30,6 @@ from mutmut.stats import status_by_exit_code
 from mutmut.utils.file_utils import walk_mutatable_files
 
 ACTIONABLE = ("高", "中")
-LEVEL_ORDER = ("高", "中", "低", "対象外")
 
 # GitHub の issue 本文の上限は 65,536 文字。表やヘッダーの分の余裕を残す
 BODY_LIMIT = 60000

@@ -86,7 +86,6 @@ jobs:
           fi
 
       - name: Configure AWS credentials
-        id: aws
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
@@ -173,7 +172,6 @@ jobs:
           api_id=${api_id%%.*}
           if [[ -n "$endpoint" && "$api_id" != "$endpoint" ]]; then
             echo "::add-mask::$api_id"
-            echo "api_id=$api_id" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Terraform Apply

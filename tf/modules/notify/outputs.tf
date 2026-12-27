@@ -9,16 +9,6 @@ output "api_key" {
   sensitive   = true
 }
 
-output "lambda_function_name" {
-  description = "Lambda function name"
-  value       = aws_lambda_function.notify.function_name
-}
-
-output "lambda_function_arn" {
-  description = "Lambda function ARN"
-  value       = aws_lambda_function.notify.arn
-}
-
 output "reminders_schedule_group_name" {
   description = "EventBridge Scheduler schedule group name for reminders"
   value       = aws_scheduler_schedule_group.reminders.name
