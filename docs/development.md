@@ -183,7 +183,7 @@ develop への PR を作ると（下書きも含む）、Claude がレビュー�
 
 次をすべて満たすと「自動でよい」、1つでも満たさないと「人が見る」と表示されます。
 
-- 変えたファイルが、`src/`・`scripts/`・`tests/`・`docs/`・`README.md`・`openapi.yaml` だけ
+- 変えたファイルが、すべて自動でよい範囲にある（範囲は `.github/scripts/auto_merge_check.py` の `ALLOWED_PREFIXES` と `ALLOWED_FILES`）
 - `CI result` が成功している
 - Claude のレビューが最新のコミットを見ていて、指摘も「確認できなかったこと」もない
 
