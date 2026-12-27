@@ -166,6 +166,15 @@ uv run mutmut results                                                     # surv
 
 マージ後の週次の実行（または手動実行）で issue から消え、高・中が 0 件になれば issue は自動でクローズされます。
 
+## Claude による PR のレビュー
+
+develop への PR を作ると（下書きも含む）、Claude がレビューし、まとめとインラインコメントを1つのレビューとして付けます（`.github/workflows/claude-review.yml`）。観点と重要度は [REVIEW.md](../REVIEW.md) で決めています。
+
+- 自動で動くのは、PR を作ったときの1回だけです。修正したあとにもう一度レビューしてほしいときは、リポジトリのオーナーが PR に `@claude review` とコメントします。
+- 指摘は、直すか、直さない理由を返信して、スレッドを解決します。
+- 必須チェックではないので、レビューが失敗してもマージできます。
+- bot（Dependabot など）の PR とリリース PR は、自動ではレビューされません。
+
 ## Dependabot の PR の自動マージ
 
 条件を満たす Dependabot の PR は、CI が通ると自動でマージされます（[#171](https://github.com/zaki3mymy/nandemo-oshirase/issues/171)）。
