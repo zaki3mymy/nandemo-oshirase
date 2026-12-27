@@ -10,7 +10,7 @@ run-name: "Claude review: #${{ github.event.pull_request.number || github.event.
 # - 必須チェックにはしない。利用枠を使い切ったときに、マージできなくなるため
 on:
   pull_request:
-    types: [opened, synchronize]
+    types: [opened]
     branches: [develop]
   issue_comment:
     types: [created]
