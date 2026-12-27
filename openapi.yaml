@@ -97,6 +97,17 @@ paths:
                 properties:
                   error:
                     type: string
+        "504":
+          description: >-
+            LINE から応答がなく、送信されたか分からない。
+            同じリクエストを再送してよい（二重に送らない条件は 200 の説明のとおり）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
 # /webhook はLINEプラットフォームが内部的に呼び出すエンドポイントであり、
 # APIユーザー向けのドキュメントには記載しない。
 components:

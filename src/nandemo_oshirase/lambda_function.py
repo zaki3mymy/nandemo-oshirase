@@ -21,6 +21,9 @@ _log_level = logging.getLevelNamesMapping().get(
 )
 logger.setLevel(_log_level)
 
+# LINE API の応答を待つ最大の時間。Lambda のタイムアウトで強制終了されると、エラーのログも
+# 失敗の件数も残らないので、認証情報の読み込みとログの flush の時間を残して打ち切る
+LINE_API_TIMEOUT_SECONDS = 10
 # 実行の終わりにログを flush するときに待つ最大の時間。送り先は同じ実行環境の Collector（localhost）
 LOG_FLUSH_TIMEOUT_MILLIS = 5000
 
@@ -180,7 +183,7 @@ def _post_line_api(
     )
 
     try:
-        with urllib.request.urlopen(request) as response:
+        with urllib.request.urlopen(request, timeout=LINE_API_TIMEOUT_SECONDS) as response:
             status = response.status
             response_body = response.read().decode("utf-8")
             logger.info("LINE API %s responded with status %d", path, status)
@@ -191,6 +194,10 @@ def _post_line_api(
     except urllib.error.URLError as e:
         logger.error("LINE API %s connection error: %s", path, e.reason)
         return {"statusCode": 502, "body": json.dumps({"error": str(e.reason)})}
+    # 接続した後のタイムアウトは、URLError に包まれない。LINE が受け付けたかは分からない
+    except TimeoutError:
+        logger.error("LINE API %s timed out", path)
+        return {"statusCode": 504, "body": json.dumps({"error": "LINE API timed out"})}
 
 
 @_tracer.start_as_current_span("push_messages")
