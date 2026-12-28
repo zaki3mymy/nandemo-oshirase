@@ -88,9 +88,11 @@ def main() -> None:
         names = [
             name for f in files for name in (f["filename"], f.get("previous_filename")) if name
         ]
-        body = render(head_sha, judge(head_sha, names, checks["check_runs"], reviews))
+        check_runs = checks["check_runs"]
+        body = render(head_sha, judge(head_sha, names, check_runs, reviews))
         print(f"#{number}\n{body}\n")
-        if not args.dry_run:
+        # CI が終わる前の判定は必ず「人が見る」になり、CI が終わると判定し直すので、コメントしない
+        if not args.dry_run and _ci_finished(check_runs):
             _post_comment(repo, number, body)
 
 
@@ -104,6 +106,10 @@ def _judge_files(files: list[str]) -> Condition:
     rest = len(outside) - MAX_LISTED_FILES
     suffix = f" ほか{rest}件" if rest > 0 else ""
     return Condition(False, f"人が見るファイルを変えている：{listed}{suffix}")
+
+
+def _ci_finished(check_runs: list[dict[str, Any]]) -> bool:
+    return bool(check_runs) and all(c["status"] == "completed" for c in check_runs)
 
 
 def _judge_ci(check_runs: list[dict[str, Any]]) -> Condition:

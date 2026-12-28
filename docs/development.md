@@ -179,7 +179,7 @@ develop への PR を作ると（下書きも含む）、Claude がレビュー�
 
 ## 自動マージの判定
 
-人が作った develop 向けの PR には、CI か Claude のレビューが終わるたびに、自動でマージしてよいかの判定がコメントされます（`.github/workflows/auto-merge-check.yml`）。判定が変わると新しいコメントが付き、前のコメントは折りたたまれます。今は判定を表示するだけで、マージは人がします。
+人が作った develop 向けの PR には、自動でマージしてよいかの判定がコメントされます（`.github/workflows/auto-merge-check.yml`）。CI か Claude のレビューが終わるたびに判定されますが、`CI result` が終わるまではコメントされません。判定が変わると新しいコメントが付き、前のコメントは折りたたまれます。今は判定を表示するだけで、マージは人がします。
 
 次をすべて満たすと「自動でよい」、1つでも満たさないと「人が見る」と表示されます。
 
@@ -187,7 +187,7 @@ develop への PR を作ると（下書きも含む）、Claude がレビュー�
 - `CI result` が成功している
 - Claude のレビューが最新のコミットを見ていて、指摘も「確認できなかったこと」もない
 
-レビューのあとにプッシュすると「人が見る」に変わります。`@claude review` とコメントすると、最新のコミットで判定し直されます。
+レビューのあとにプッシュすると、CI が終わった時点で「人が見る」に変わります。`@claude review` とコメントすると、最新のコミットで判定し直されます。
 
 判定が合わないと思ったら、`.github/scripts/auto_merge_check.py` の条件を直します。コメントせずに結果だけを見るには、`GITHUB_REPOSITORY=zaki3mymy/nandemo-oshirase python3 .github/scripts/auto_merge_check.py --dry-run <PR の番号>` を実行します。
 
