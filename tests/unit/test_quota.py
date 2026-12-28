@@ -1,5 +1,3 @@
-"""Tests for the LINE message quota Lambda (nandemo_oshirase_quota)."""
-
 import io
 import json
 import os

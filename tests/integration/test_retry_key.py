@@ -16,7 +16,6 @@ JAEGER_URL = "http://localhost:16686"
 
 
 def _invoke_notify(body: dict, trace_id: str) -> dict:
-    """Invoke the Lambda as POST /notify and return the Lambda's response."""
     traceparent = f"00-{trace_id}-00f067aa0ba902b7-01"
     event = json.dumps(
         {

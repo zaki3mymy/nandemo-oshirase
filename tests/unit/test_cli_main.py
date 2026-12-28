@@ -568,7 +568,6 @@ class TestSend:
         self._expect_invoke(stubs, b'{"statusCode": 200}')
 
         assert main(["send", "a"], stubs.service) == 0
-        # Lambda のレスポンスをそのまま表示する
         assert '送信しました: {"statusCode": 200}' in capsys.readouterr().out
 
     def test_send_dry_run(self, stubs):

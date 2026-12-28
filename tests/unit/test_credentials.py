@@ -1,5 +1,3 @@
-"""Tests for load_line_credentials (environment variables and SSM Parameter Store)."""
-
 import os
 from collections.abc import Iterator
 from typing import Any

@@ -32,7 +32,6 @@ class TestValidatePushMessages:
             assert request.get_header("Content-type") == "application/json"
 
     def test_validate_push_messages_body_has_no_recipient(self):
-        """validate API のボディは messages だけで、送り先（to）は含めない"""
         messages: list[LineMessage] = [
             {"type": "text", "text": "Hello"},
             {"type": "text", "text": "World"},
