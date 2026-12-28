@@ -343,7 +343,10 @@ jobs:
         if: steps.fire-test.outputs.run == 'true'
         run: |
           NAME="ci-fire-${{ github.run_id }}"
-          echo "start_ms=$(( $(date +%s) * 1000 ))" >> "$GITHUB_OUTPUT"
+          {
+            echo "name=$NAME"
+            echo "start_ms=$(( $(date +%s) * 1000 ))"
+          } >> "$GITHUB_OUTPUT"
           read -r MIN HOUR DAY MONTH YEAR <<< "$(TZ=Asia/Tokyo date -d '+2 min' '+%M %H %d %m %Y')"
           uv run oshirase --env dev add "$NAME" \
             --cron "$((10#$MIN)) $((10#$HOUR)) $((10#$DAY)) $((10#$MONTH)) ? $YEAR" \
@@ -408,9 +411,9 @@ jobs:
       - name: Smoke test scheduler fires Lambda
         if: steps.fire-test.outputs.run == 'true'
         env:
+          NAME: ${{ steps.fire-schedule.outputs.name }}
           START_MS: ${{ steps.fire-schedule.outputs.start_ms }}
         run: |
-          NAME="ci-fire-${{ github.run_id }}"
           LOG_GROUP="/aws/lambda/dev-nandemo-oshirase-function"
           REQUEST_ID=""
           DEADLINE=$(( $(date +%s) + 240 ))
@@ -531,8 +534,10 @@ jobs:
         run: uv run oshirase --env "$ENV" delete "ci-${{ github.run_id }}" || true
 
       - name: Cleanup scheduler fire test
-        if: always() && steps.fire-test.outputs.run == 'true'
-        run: uv run oshirase --env dev delete "ci-fire-${{ github.run_id }}" || true
+        if: always() && steps.fire-schedule.outputs.name != ''
+        env:
+          NAME: ${{ steps.fire-schedule.outputs.name }}
+        run: uv run oshirase --env dev delete "$NAME" || true
 
   # 本番（main）のデプロイが成功したら、version ジョブで決めたバージョンのタグを打ち、GitHub リリースを作る
   # バージョンは前のタグからの PR のラベルで決める（breaking: メジャー、feat: マイナー、それ以外: パッチ）
