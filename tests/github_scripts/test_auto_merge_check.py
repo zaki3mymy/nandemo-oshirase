@@ -27,7 +27,7 @@ HUMAN = "👀 人が見る"
 @pytest.fixture
 def fake_github(monkeypatch):
     """src だけを変え、CI もレビューも済んだ PR が1つ開いている GitHub の代わり。"""
-    state = {"comments": [], "minimized": [], "reviews": [review()]}
+    state = {"comments": [], "minimized": [], "reviews": [review()], "checks": CI_OK}
 
     def gh(path, *args):
         if path == "graphql":
@@ -41,7 +41,7 @@ def fake_github(monkeypatch):
         elif "/reviews" in path:
             return state["reviews"]
         elif "/check-runs" in path:
-            return {"check_runs": CI_OK}
+            return {"check_runs": state["checks"]}
         else:
             return [{"number": 1, "user": {"type": "User"}, "head": {"sha": HEAD}}]
 
@@ -138,3 +138,24 @@ def test_nothing_is_posted_when_the_verdict_has_not_changed(fake_github):
     main()
     assert len(fake_github["comments"]) == 1
     assert fake_github["minimized"] == []
+
+
+@pytest.mark.parametrize(
+    "checks",
+    [[], [{"status": "in_progress", "conclusion": None}]],
+    ids=["not started", "running"],
+)
+def test_nothing_is_posted_until_ci_finishes(fake_github, checks):
+    fake_github["checks"] = checks
+    main()
+    assert fake_github["comments"] == []
+
+    fake_github["checks"] = CI_OK
+    main()
+    assert len(fake_github["comments"]) == 1
+
+
+def test_verdict_is_posted_when_ci_has_failed(fake_github):
+    fake_github["checks"] = [{"status": "completed", "conclusion": "failure"}]
+    main()
+    assert HUMAN in fake_github["comments"][0]["body"]
