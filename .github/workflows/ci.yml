@@ -301,8 +301,9 @@ jobs:
   terraform-plan:
     runs-on: ubuntu-latest
     name: Terraform Plan
-    if: github.event_name == 'pull_request'
-    needs: [pre-commit, test-integration]
+    # pre-commit や結合テストの成功は待たない。どちらの成果物も使わず、失敗したときは CI result が失敗になるため
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
     environment: ${{ github.base_ref == 'main' && 'prod' || 'develop' }}
     permissions:
       id-token: write
