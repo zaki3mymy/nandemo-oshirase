@@ -124,6 +124,10 @@ services:
       - .env.local
     environment:
       LINE_API_BASE_URL: http://stub:3000
+      SLACK_API_BASE_URL: http://stub:3000
+      SLACK_BOT_TOKEN: dummy
+      # AWS 上では宛先ごとに SSM Parameter Store に置く
+      DESTINATIONS: '{"test-line": {"service": "line", "to": "U-test"}, "test-slack": {"service": "slack", "channel": "C-test"}}'
       RETRY_KEY_TABLE_NAME: nandemo-oshirase-retry-keys
       AWS_ENDPOINT_URL_DYNAMODB: http://dynamodb:8000
       # Lambda RIE は AWS_REGION をランタイムに渡さないので、リージョンと認証情報（ダミー）は設定ファイルで渡す

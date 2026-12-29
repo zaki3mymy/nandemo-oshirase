@@ -42,9 +42,34 @@ aws ssm put-parameter --type SecureString --name /app/nandemo-oshirase/prod/line
 aws ssm put-parameter --type SecureString --name /app/nandemo-oshirase/prod/line-user-id --value '...'
 ```
 
-- パス（`/app/nandemo-oshirase/<env>`）は、Terraform の変数 `line_parameter_prefix` で変更できます。
+- パス（`/app/nandemo-oshirase/<env>`）は、Terraform の変数 `line_parameter_prefix` で変更できます。変更するときは、`oshirase` CLI の `Config.destination_path`（`src/oshirase_cli/main.py`）も同じパスに変えてください。変えないと、CLI で登録した宛先を Lambda が見つけられません。
 - Lambda は読み込んだ値を15分間キャッシュします。値を更新した場合、デプロイし直さなくても最長15分で反映されます。
 - ローカル実行（podman-compose）では、`.env.local` の `LINE_CHANNEL_TOKEN` と `LINE_USER_ID` が直接使われます（SSM は参照しません）。
+
+## Slack の Bot トークン（SSM Parameter Store）
+
+Slack の宛先を使う環境では、Bot トークンを SecureString で置きます。Slack の宛先を使わない環境では要りません。
+
+1. [Slack アプリ](https://api.slack.com/apps)を作り、Bot Token Scopes に `chat:write` を足して、ワークスペースにインストールします。
+2. Bot User OAuth Token（`xoxb-...`）を置きます。
+
+```bash
+aws ssm put-parameter --type SecureString --name /app/nandemo-oshirase/prod/slack-bot-token --value 'xoxb-...'
+```
+
+3. 送り先のチャンネルに Bot を招待します（`/invite @<アプリ名>`）。
+
+## 宛先の登録
+
+宛先は `oshirase dest add` で登録します（[使い方](usage.md#宛先の管理)）。[宛先](architecture.md#宛先)ごとに、`/app/nandemo-oshirase/<env>/destinations/<宛先名>` に次の JSON が保存されます。
+
+| 送り先 | 値 | ID の確認方法 |
+|---|---|---|
+| Slack のチャンネル | `{"service": "slack", "channel": "C0123456789"}` | チャンネルの詳細の一番下 |
+| LINE のユーザーまたはグループ | `{"service": "line", "to": "C..."}` | Webhook を受け取った Lambda のログ |
+
+- 追加・変更・削除が反映されるまでの時間は、[使い方](usage.md#宛先の管理)を見てください。
+- 登録したら、`POST /notify/<宛先名>` で実際に1件送って確認してください。dry run では、送り先が正しいかは確認できません。
 
 ## 本番環境のOTelテレメトリ
 
@@ -67,6 +92,7 @@ Lambda のランタイムの Python は、コミュニティの Python計装レ�
 - ログは、アプリの `logging` のログを `opentelemetry-instrumentation-logging`（自前の計装のレイヤー）が OTel のログにして送ります。ログにはそのときの span の `trace_id`・`span_id` が付くので、Grafana でトレースとログを行き来できます。CloudWatch Logs にも今までどおり出ます。
 - Lambda の計装は、実行の終わりにトレースとメトリクスしか flush しません。ログは SDK がまとめて送るので、そのままでは応答を返したあとに実行環境が凍結され、次の呼び出しまで送られない（実行環境が止まると失われる）ことがあります。そのため、`lambda_handler` の最後でログを flush しています（`lambda_function.py` の `flush_logs`）。
 - ログの本文は、ARN の中の AWS のアカウント ID を Collector で `***` に置き換えてから送ります（`transform/redact_log_body`。例: スケジュールからの呼び出しのログの `schedule_arn`）。CloudWatch Logs には元のまま出ます。ほかはそのまま送るので、送り先の LINE のユーザー ID（`user_id=...`・webhook の `userId=...`）も含まれます。
+- トレースも、span の属性・ステータス・イベント（例外の文面とスタックトレース）の ARN の中のアカウント ID を `***` に置き換えてから送ります（`transform/redact_traces`。例: `scheduler.schedule_arn`、AWS の API の権限不足のエラー）。
 
 ### 自前の計装のレイヤー
 
@@ -114,4 +140,5 @@ CLI を実行する AWS 認証情報には、次の権限が必要です。
 | `scheduler:ListSchedules` | `*` |
 | `iam:PassRole` | `{env}-nandemo-oshirase-scheduler-role` |
 | `sts:GetCallerIdentity` | `*` |
-| `lambda:InvokeFunction`（`send` を使う場合のみ） | `{env}-nandemo-oshirase-function` |
+| `ssm:GetParametersByPath` / `GetParameter` / `PutParameter` / `DeleteParameter`（`dest` を使う場合のみ） | `arn:aws:ssm:*:*:parameter/app/nandemo-oshirase/{env}/destinations` と、その下の `/*` |
+| `lambda:InvokeFunction`（`schedule send` を使う場合のみ） | `{env}-nandemo-oshirase-function` |

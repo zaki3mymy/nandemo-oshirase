@@ -303,6 +303,30 @@ jobs:
             exit 1
           fi
 
+      # 存在しない宛先を指定して、404 が返ることを確かめる（dry run なので、宛先があっても送信しない）。
+      # SSM の権限が足りないと 500、API Gateway のパスがないと 403 になるので、どちらの漏れにも気づける。
+      # Slack の宛先やトークンが登録されていない環境でも動く
+      - name: Test POST /notify/{destination}
+        run: |
+          API_ENDPOINT=$(cd ${{ steps.config.outputs.tf_dir }} && terraform output -raw api_endpoint)
+          API_KEY=$(cd ${{ steps.config.outputs.tf_dir }} && terraform output -raw api_key)
+          echo "::add-mask::$API_KEY"
+
+          HTTP_STATUS=$(curl -s -o response.json -w "%{http_code}" -X POST "$API_ENDPOINT/ci-unknown" \
+            -H "x-api-key: $API_KEY" \
+            -H "Content-Type: application/json" \
+            -d '{"message": "CI smoke test", "dry_run": true}')
+
+          echo "Status: $HTTP_STATUS"
+          cat response.json
+          echo
+
+          if [ "$HTTP_STATUS" != "404" ] || ! grep -qF "Unknown destination: ci-unknown" response.json; then
+            echo "POST /notify/{destination} test failed! Expected 404"
+            exit 1
+          fi
+          echo "POST /notify/{destination} test passed!"
+
       # スケジューラーの発火のテストは数分かかるので、Lambda やスケジューラーの動きが変わりうる変更があるときだけ動かす。
       # Lambda は /docs のバージョンのためにデプロイのたびに更新されるので、Lambda の更新の有無では決められない。
       # 直前のコミットではなく最後に成功した CD のコミットと比べ、キャンセル・失敗した CD の変更も見落とさないようにする。
@@ -348,7 +372,7 @@ jobs:
             echo "start_ms=$(( $(date +%s) * 1000 ))"
           } >> "$GITHUB_OUTPUT"
           read -r MIN HOUR DAY MONTH YEAR <<< "$(TZ=Asia/Tokyo date -d '+2 min' '+%M %H %d %m %Y')"
-          uv run oshirase --env dev add "$NAME" \
+          uv run oshirase --env dev schedule add "$NAME" \
             --cron "$((10#$MIN)) $((10#$HOUR)) $((10#$DAY)) $((10#$MONTH)) ? $YEAR" \
             -m "CI smoke test: scheduler fired (${{ github.sha }})" \
             --dry-run
@@ -380,12 +404,12 @@ jobs:
           ENV: ${{ steps.config.outputs.env }}
         run: |
           NAME="ci-${{ github.run_id }}"
-          uv run oshirase --env "$ENV" add "$NAME" --weekly sun --at 03:00 -m "CI smoke test"
-          uv run oshirase --env "$ENV" list | grep -q "^$NAME "
-          uv run oshirase --env "$ENV" show "$NAME"
-          uv run oshirase --env "$ENV" update "$NAME" --at 04:00
-          uv run oshirase --env "$ENV" disable "$NAME"
-          uv run oshirase --env "$ENV" delete "$NAME"
+          uv run oshirase --env "$ENV" schedule add "$NAME" --weekly sun --at 03:00 -m "CI smoke test"
+          uv run oshirase --env "$ENV" schedule list | grep -q "^$NAME "
+          uv run oshirase --env "$ENV" schedule show "$NAME"
+          uv run oshirase --env "$ENV" schedule update "$NAME" --at 04:00
+          uv run oshirase --env "$ENV" schedule disable "$NAME"
+          uv run oshirase --env "$ENV" schedule delete "$NAME"
 
       - name: Test GET /docs
         env:
@@ -448,8 +472,8 @@ jobs:
             exit 1
           fi
 
-          uv run oshirase --env dev delete "$NAME"
-          if uv run oshirase --env dev list | grep -q "^$NAME "; then
+          uv run oshirase --env dev schedule delete "$NAME"
+          if uv run oshirase --env dev schedule list | grep -q "^$NAME "; then
             echo "Scheduler fire test failed! $NAME still exists after delete"
             exit 1
           fi
@@ -531,13 +555,13 @@ jobs:
         if: always()
         env:
           ENV: ${{ steps.config.outputs.env }}
-        run: uv run oshirase --env "$ENV" delete "ci-${{ github.run_id }}" || true
+        run: uv run oshirase --env "$ENV" schedule delete "ci-${{ github.run_id }}" || true
 
       - name: Cleanup scheduler fire test
         if: always() && steps.fire-schedule.outputs.name != ''
         env:
           NAME: ${{ steps.fire-schedule.outputs.name }}
-        run: uv run oshirase --env dev delete "$NAME" || true
+        run: uv run oshirase --env dev schedule delete "$NAME" || true
 
   # 本番（main）のデプロイが成功したら、version ジョブで決めたバージョンのタグを打ち、GitHub リリースを作る
   # バージョンは前のタグからの PR のラベルで決める（breaking: メジャー、feat: マイナー、それ以外: パッチ）

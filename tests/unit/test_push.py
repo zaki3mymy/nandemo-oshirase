@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from nandemo_oshirase.lambda_function import (
-    LINE_API_TIMEOUT_SECONDS,
+    API_TIMEOUT_SECONDS,
     LineMessage,
     push_messages,
 )
@@ -140,4 +140,4 @@ class TestPushMessages:
             result = push_messages(messages, "test_token", "test_user_id")
 
         assert result == {"statusCode": status, "body": json.dumps({"error": message})}
-        assert mock_urlopen.call_args.kwargs["timeout"] == LINE_API_TIMEOUT_SECONDS
+        assert mock_urlopen.call_args.kwargs["timeout"] == API_TIMEOUT_SECONDS
