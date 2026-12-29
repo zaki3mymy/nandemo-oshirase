@@ -37,6 +37,8 @@ exclude_lines = [
 
 [tool.mutmut]
 source_paths = ["src/"]
+# 設定やドキュメントとの一致を確かめるテストが読むファイル。mutmut はテストを mutants/ で動かす
+also_copy = ["tf/", "openapi.yaml", "docs/"]
 pytest_add_cli_args_test_selection = ["tests/unit/"]
 # addopts の --cov-fail-under=100 がミュータントごとの実行で効かないようにカバレッジを切る
 pytest_add_cli_args = ["--no-cov", "--hypothesis-profile=mutmut"]

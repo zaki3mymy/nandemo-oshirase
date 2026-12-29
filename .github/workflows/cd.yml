@@ -372,7 +372,7 @@ jobs:
             echo "start_ms=$(( $(date +%s) * 1000 ))"
           } >> "$GITHUB_OUTPUT"
           read -r MIN HOUR DAY MONTH YEAR <<< "$(TZ=Asia/Tokyo date -d '+2 min' '+%M %H %d %m %Y')"
-          uv run oshirase --env dev add "$NAME" \
+          uv run oshirase --env dev schedule add "$NAME" \
             --cron "$((10#$MIN)) $((10#$HOUR)) $((10#$DAY)) $((10#$MONTH)) ? $YEAR" \
             -m "CI smoke test: scheduler fired (${{ github.sha }})" \
             --dry-run
@@ -404,12 +404,12 @@ jobs:
           ENV: ${{ steps.config.outputs.env }}
         run: |
           NAME="ci-${{ github.run_id }}"
-          uv run oshirase --env "$ENV" add "$NAME" --weekly sun --at 03:00 -m "CI smoke test"
-          uv run oshirase --env "$ENV" list | grep -q "^$NAME "
-          uv run oshirase --env "$ENV" show "$NAME"
-          uv run oshirase --env "$ENV" update "$NAME" --at 04:00
-          uv run oshirase --env "$ENV" disable "$NAME"
-          uv run oshirase --env "$ENV" delete "$NAME"
+          uv run oshirase --env "$ENV" schedule add "$NAME" --weekly sun --at 03:00 -m "CI smoke test"
+          uv run oshirase --env "$ENV" schedule list | grep -q "^$NAME "
+          uv run oshirase --env "$ENV" schedule show "$NAME"
+          uv run oshirase --env "$ENV" schedule update "$NAME" --at 04:00
+          uv run oshirase --env "$ENV" schedule disable "$NAME"
+          uv run oshirase --env "$ENV" schedule delete "$NAME"
 
       - name: Test GET /docs
         env:
@@ -472,8 +472,8 @@ jobs:
             exit 1
           fi
 
-          uv run oshirase --env dev delete "$NAME"
-          if uv run oshirase --env dev list | grep -q "^$NAME "; then
+          uv run oshirase --env dev schedule delete "$NAME"
+          if uv run oshirase --env dev schedule list | grep -q "^$NAME "; then
             echo "Scheduler fire test failed! $NAME still exists after delete"
             exit 1
           fi
@@ -555,13 +555,13 @@ jobs:
         if: always()
         env:
           ENV: ${{ steps.config.outputs.env }}
-        run: uv run oshirase --env "$ENV" delete "ci-${{ github.run_id }}" || true
+        run: uv run oshirase --env "$ENV" schedule delete "ci-${{ github.run_id }}" || true
 
       - name: Cleanup scheduler fire test
         if: always() && steps.fire-schedule.outputs.name != ''
         env:
           NAME: ${{ steps.fire-schedule.outputs.name }}
-        run: uv run oshirase --env dev delete "$NAME" || true
+        run: uv run oshirase --env dev schedule delete "$NAME" || true
 
   # 本番（main）のデプロイが成功したら、version ジョブで決めたバージョンのタグを打ち、GitHub リリースを作る
   # バージョンは前のタグからの PR のラベルで決める（breaking: メジャー、feat: マイナー、それ以外: パッチ）
