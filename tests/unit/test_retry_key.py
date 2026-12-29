@@ -1,5 +1,3 @@
-"""Tests for the retry key (X-Line-Retry-Key) stored in DynamoDB."""
-
 import json
 import os
 import uuid

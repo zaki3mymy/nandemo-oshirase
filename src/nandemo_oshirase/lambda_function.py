@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import http.client
 import json
 import logging
 import os
@@ -21,6 +22,10 @@ _log_level = logging.getLevelNamesMapping().get(
 )
 logger.setLevel(_log_level)
 
+# LINE API から応答がないときに打ち切る時間。Lambda のタイムアウトで強制終了されると、エラーのログも
+# 失敗の件数も残らないため。接続や受信の1回ごとにかかり、リクエスト全体の上限ではないので、
+# 遅い応答が何バッチも続くと、Lambda のタイムアウトに達しうる
+LINE_API_TIMEOUT_SECONDS = 10
 # 実行の終わりにログを flush するときに待つ最大の時間。送り先は同じ実行環境の Collector（localhost）
 LOG_FLUSH_TIMEOUT_MILLIS = 5000
 
@@ -109,7 +114,6 @@ class WebhookBody(TypedDict):
 
 
 def parse_request(event: LambdaEvent) -> NotifyRequest:
-    """Parse Lambda event and extract messages and the dry_run flag."""
     body = event.get("body")
     if not body:
         raise ValueError("Invalid JSON: empty body")
@@ -180,7 +184,7 @@ def _post_line_api(
     )
 
     try:
-        with urllib.request.urlopen(request) as response:
+        with urllib.request.urlopen(request, timeout=LINE_API_TIMEOUT_SECONDS) as response:
             status = response.status
             response_body = response.read().decode("utf-8")
             logger.info("LINE API %s responded with status %d", path, status)
@@ -191,6 +195,13 @@ def _post_line_api(
     except urllib.error.URLError as e:
         logger.error("LINE API %s connection error: %s", path, e.reason)
         return {"statusCode": 502, "body": json.dumps({"error": str(e.reason)})}
+    # 接続した後のタイムアウトや切断は、URLError に包まれない。LINE が受け付けたかは分からない
+    except TimeoutError:
+        logger.error("LINE API %s timed out", path)
+        return {"statusCode": 504, "body": json.dumps({"error": "LINE API timed out"})}
+    except (OSError, http.client.HTTPException) as e:
+        logger.error("LINE API %s connection lost: %s", path, e)
+        return {"statusCode": 502, "body": json.dumps({"error": str(e)})}
 
 
 @_tracer.start_as_current_span("push_messages")

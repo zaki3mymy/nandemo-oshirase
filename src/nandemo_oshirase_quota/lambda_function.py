@@ -107,7 +107,6 @@ def load_channel_token() -> str:
 
 
 def _get_line_api(path: str, channel_token: str) -> dict[str, Any]:
-    """GET a LINE Messaging API endpoint and return the JSON body."""
     base_url = os.environ.get("LINE_API_BASE_URL", "https://api.line.me")
     request = urllib.request.Request(
         f"{base_url}{path}",

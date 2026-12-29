@@ -37,8 +37,7 @@ variable "stage_name" {
 }
 
 variable "grafana_otlp_endpoint" {
-  # Grafana Cloud のスタックの OTLP の URL に /otlp を付けたもの。
-  # otlphttp exporter はこの後ろに /v1/traces・/v1/metrics を付けて送る
+  # otlphttp exporter はこの後ろに /v1/traces・/v1/metrics・/v1/logs を付けて送る
   description = "Grafana Cloud の OTLP の送信先（スタックの otlp_url に /otlp を付けたもの）"
   type        = string
   default     = "https://otlp-gateway-prod-ap-northeast-0.grafana.net/otlp"

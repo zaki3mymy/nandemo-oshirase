@@ -168,19 +168,37 @@ uv run mutmut results                                                     # surv
 
 ## Claude による PR のレビュー
 
-develop への PR を作ると（下書きも含む）、Claude がレビューし、まとめとインラインコメントを1つのレビューとして付けます（`.github/workflows/claude-review.yml`）。観点と重要度は [REVIEW.md](../REVIEW.md) で決めています。
+develop への PR を作ると（下書きも含む）、Claude がレビューし、まとめとインラインコメントを1つのレビューとして付けます（`.github/workflows/claude-review.yml`）。レビューの処理と、重要度などの共通の観点は [zaki3mymy/actions](https://github.com/zaki3mymy/actions) の `claude-review.yml` に、このリポジトリだけの観点は [REVIEW.md](../REVIEW.md) にあります。
 
 - 自動で動くのは、PR を作ったときの1回だけです。修正したあとにもう一度レビューしてほしいときは、リポジトリのオーナーが PR に `@claude review` とコメントします。
-- `tf/` を変えた PR では、`## Terraform Plan` のコメントが付いたあとに `@claude review` とコメントします。自動のレビューは plan より先に終わるので、リソースの削除や作り直しを plan で確かめられないためです。
+- `tf/` を変えた PR では、`## Terraform Plan` のコメントが付いたあとに `@claude review` とコメントします。自動のレビューは plan のコメントが付く前に始まるので、リソースの削除や作り直しを plan で確かめられないことがあるためです。
 - 指摘は、直すか、直さない理由を返信して、スレッドを解決します。
 - 必須チェックではないので、レビューが失敗してもマージできます。
 - bot（Dependabot など）の PR とリリース PR は、自動ではレビューされません。
 - フォークの PR は、`@claude review` とコメントしてもレビューされません。他人のコードを、Secrets を使うジョブで扱わないためです。
 
+## 自動マージの判定
+
+Claude のレビューが終わると、PR を自動でマージしてよいかが判定され、コメントされます（`.github/workflows/claude-review.yml` の `auto-merge-check` ジョブ）。今は判定を表示するだけで、マージは人がします。
+
+次をすべて満たすと「自動でよい」、1つでも満たさないと「人が見る」と表示されます。
+
+- develop 向けの PR で、下書きでも bot が作った PR でもない
+- 変えたファイルが、すべて `auto-merge-check` ジョブの `allowed-paths` にある（`.github/` の下は、書いても「人が見る」になる）
+- Claude のレビューが最新のコミットを見ていて、指摘も「確認できなかったこと」もない
+
+CI の結果は判定に含まれません。必須チェックなので、失敗していればマージできないためです。
+
+レビューのあとにプッシュしても、判定は更新されません。どのコミットの判定かは、コメントの「対象のコミット」で分かります。`@claude review` とコメントすると、最新のコミットで判定し直されます。
+
+下書きを外しても、判定は更新されません。レビューのあとにコミットを足していなければ、Actions の画面で `Auto-merge check` のジョブだけを再実行すると、レビューをやり直さずに判定し直されます。
+
+判定の処理は [zaki3mymy/actions](https://github.com/zaki3mymy/actions) の `auto-merge-check` にあり、手元で試す方法はその README に書いてあります。
+
 ## Dependabot の PR の自動マージ
 
 条件を満たす Dependabot の PR は、CI が通ると自動でマージされます（[#171](https://github.com/zaki3mymy/nandemo-oshirase/issues/171)）。
-CI（`.github/workflows/ci.yml`）の最後の `auto-merge` ジョブが判定し（[zaki3mymy/actions](https://github.com/zaki3mymy/actions) の `auto-merge.yml`）、GitHub の auto-merge を予約します。
+CI（`.github/workflows/ci.yml`）の最後の `auto-merge` ジョブが判定し（[zaki3mymy/actions](https://github.com/zaki3mymy/actions) の `dependabot-auto-merge.yml`）、GitHub の auto-merge を予約します。
 マージは、develop の ruleset の必須チェック（`CI result` と `label-pr-by-title / label-pr-by-title`）がそろった時点で GitHub が行います。
 
 自動でマージされるのは、次をすべて満たす PR です。

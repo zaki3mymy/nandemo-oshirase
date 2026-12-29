@@ -47,17 +47,18 @@ jobs:
           all_files=false
           while IFS= read -r f; do
             case "$f" in
-              src/* | tests/* | tf/* | scripts/* | .github/workflows/* | \
+              src/* | tests/* | tf/* | scripts/* | .github/workflows/* | .github/scripts/* | \
               openapi.yaml | Containerfile | pyproject.toml | uv.lock | \
               .pre-commit-config.yaml | .python-version | flake.nix | flake.lock)
                 echo "matched: $f"
                 code=true
                 ;;
             esac
-            # 検査の決まり（フックとそのバージョン）やツールのバージョンが変わったら、
+            # 検査の決まり（フックとその設定）やツール・依存のバージョンが変わったら、
             # 変わっていないファイルも結果が変わりうるので、すべてのファイルを検査する
             case "$f" in
-              .pre-commit-config.yaml | flake.nix | flake.lock)
+              .pre-commit-config.yaml | flake.nix | flake.lock | \
+              pyproject.toml | uv.lock | .python-version | tf/*.terraform.lock.hcl)
                 all_files=true
                 ;;
             esac
@@ -300,16 +301,19 @@ jobs:
   terraform-plan:
     runs-on: ubuntu-latest
     name: Terraform Plan
-    if: github.event_name == 'pull_request'
-    needs: [pre-commit, test-integration]
+    # pre-commit や結合テストの成功は待たない。どちらの成果物も使わず、失敗したときは CI result が失敗になるため
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
     environment: ${{ github.base_ref == 'main' && 'prod' || 'develop' }}
     permissions:
       id-token: write
       contents: read
-      pull-requests: write # plan の結果を PR にコメントするため
+      # PR に書き込む権限は渡さない。このジョブは PR のブランチの scripts/ を実行するので、渡すと、
+      # Claude のレビューを装った投稿ができ、自動マージの判定をすり抜けられる。コメントは次のジョブが投稿する
     outputs:
       # plan に差分があるか（true / false）。自動マージの判定に使う
       has_changes: ${{ steps.plan.outputs.has_changes }}
+      env: ${{ steps.config.outputs.env }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -445,7 +449,9 @@ jobs:
             *) exit "$code" ;;
           esac
 
-      - name: Comment plan result
+      # アカウント ID などを消すのは、アーティファクトに入れる前に行う。公開リポジトリのアーティファクトは誰でも取れるため
+      - name: Write plan comment
+        id: comment
         # plan が失敗した場合も、エラーの内容を PR に残す
         if: always() && (steps.plan.outcome == 'success' || steps.plan.outcome == 'failure')
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -453,7 +459,7 @@ jobs:
           PLAN_FILE: ${{ runner.temp }}/plan.txt
           PLAN_OUTCOME: ${{ steps.plan.outcome }}
           HAS_CHANGES: ${{ steps.plan.outputs.has_changes }}
-          TF_ENV: ${{ steps.config.outputs.env }}
+          COMMENT_FILE: ${{ runner.temp }}/plan-comment.md
           AWS_ACCOUNT_ID: ${{ steps.aws.outputs.aws-account-id }}
           API_ID: ${{ steps.mask.outputs.api_id }}
         with:
@@ -480,10 +486,7 @@ jobs:
               plan = '... (先頭を省略。全文は Actions のログを参照) ...\n' + plan.slice(-limit)
             }
 
-            let body = `## Terraform Plan (${process.env.TF_ENV})\n\n`
-            // Claude のレビュー（claude-review.yml）が、レビューするコミットの plan かを確かめるのに使う。
-            // context.sha はマージコミットなので、PR のブランチのコミットと比べられない
-            body += `対象のコミット: ${context.payload.pull_request.head.sha}\n\n`
+            let body = ''
             if (process.env.PLAN_OUTCOME !== 'success') {
               body += ':x: **plan に失敗しました。**\n\n'
             }
@@ -502,9 +505,54 @@ jobs:
               ].join('\n')
             }
 
+            fs.writeFileSync(process.env.COMMENT_FILE, body)
+
+      - name: Upload plan comment
+        if: always() && steps.comment.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: terraform-plan-comment
+          path: ${{ runner.temp }}/plan-comment.md
+          retention-days: 1
+
+  # plan の結果を PR にコメントする。PR に書き込む権限があるので、PR のブランチのコードは実行しない（チェックアウトもしない）
+  terraform-plan-comment:
+    runs-on: ubuntu-latest
+    name: Terraform Plan comment
+    # plan が失敗したときも、エラーの内容をコメントする
+    if: always() && (needs.terraform-plan.result == 'success' || needs.terraform-plan.result == 'failure')
+    needs: terraform-plan
+    permissions:
+      pull-requests: write
+
+    steps:
+      # plan の前のステップで失敗したときは、アーティファクトがない。name で指定すると失敗するので、pattern で指定する
+      - name: Download plan comment
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: terraform-plan-comment
+          merge-multiple: true
+
+      - name: Comment plan result
+        if: hashFiles('plan-comment.md') != ''
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          TF_ENV: ${{ needs.terraform-plan.outputs.env }}
+        with:
+          script: |
+            const fs = require('fs')
             // このワークフローのコメントだと分かる目印（画面には表示されない）。環境ごとに分ける
             const marker = `<!-- terraform-plan:${process.env.TF_ENV} -->`
-            body = `${marker}\n${body}`
+            const body = [
+              marker,
+              `## Terraform Plan (${process.env.TF_ENV})`,
+              '',
+              // Claude のレビュー（claude-review.yml）が、レビューするコミットの plan かを確かめるのに使う。
+              // context.sha はマージコミットなので、PR のブランチのコミットと比べられない
+              `対象のコミット: ${context.payload.pull_request.head.sha}`,
+              '',
+              fs.readFileSync('plan-comment.md', 'utf8'),
+            ].join('\n')
 
             // 新しくコメントし、最新の plan をいつも一番下に出す
             const { data: created } = await github.rest.issues.createComment({
@@ -571,7 +619,7 @@ jobs:
     runs-on: ubuntu-latest
     name: CI result
     if: always()
-    needs: [changes, pre-commit, gitleaks, test-unit, test-integration, terraform-plan]
+    needs: [changes, pre-commit, gitleaks, test-unit, test-integration, terraform-plan, terraform-plan-comment]
     permissions: {}
 
     steps:
@@ -585,7 +633,7 @@ jobs:
             exit 1
           fi
 
-  # Dependabot の PR が自動でマージしてよいものなら、GitHub の auto-merge を予約する（判定は zaki3mymy/actions の auto-merge.yml）。
+  # Dependabot の PR が自動でマージしてよいものなら、GitHub の auto-merge を予約する（判定は zaki3mymy/actions の dependabot-auto-merge.yml）。
   # CI result が失敗したときや plan がスキップされたときも、予約の解除や判定のために動かす
   auto-merge:
     name: Auto-merge
@@ -594,7 +642,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: zaki3mymy/actions/.github/workflows/auto-merge.yml@main
+    uses: zaki3mymy/actions/.github/workflows/dependabot-auto-merge.yml@main
     with:
       checks-result: ${{ needs.ci-result.result }}
       terraform-plan-result: ${{ needs.terraform-plan.result }}
