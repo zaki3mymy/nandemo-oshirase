@@ -8,8 +8,12 @@ CLI builds is handled by the Lambda as a scheduled notification.
 
 import json
 import os
+import re
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
+
+import pytest
 
 from nandemo_oshirase import lambda_function
 from oshirase_cli import main as cli
@@ -108,3 +112,32 @@ def test_cli_destination_is_used_by_lambda():
             lambda_function.lambda_handler(event, None)
 
     mock_post.assert_called_once_with("hello", "xoxb-test", "C1")
+
+
+@pytest.mark.parametrize(
+    ("destination", "expected"),
+    [
+        (cli.Destination("rss", "slack", "C1"), lambda_function.SlackTarget("xoxb-test", "C1")),
+        (cli.Destination("rss", "line", "U1"), lambda_function.LineCredentials("test_token", "U1")),
+    ],
+)
+def test_destination_saved_by_cli_is_read_by_lambda(destination, expected):
+    env = ENV | {
+        "DESTINATIONS": json.dumps({"rss": json.loads(destination.to_json())}),
+        "SLACK_BOT_TOKEN": "xoxb-test",
+    }
+
+    with patch.dict(os.environ, env, clear=True):
+        assert lambda_function.resolve_target("rss") == expected
+
+
+def test_destination_path_matches_terraform():
+    tf = Path(__file__).parents[2] / "tf"
+    module = (tf / "modules/notify/main.tf").read_text()
+    variables = (tf / "envs/dev/variables.tf").read_text()
+    suffix = re.search(r'destination_parameter_prefix\s*=\s*"\$\{[^}]+\}(.*?)"', module)
+    prefix = re.search(r'"(/app/.*?)"', variables)
+    config = cli.Config("dev", "nandemo-oshirase", "ap-northeast-1", "Asia/Tokyo")
+
+    assert suffix and prefix
+    assert config.destination_path == prefix[1] + suffix[1]

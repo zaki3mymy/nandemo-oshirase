@@ -61,17 +61,12 @@ aws ssm put-parameter --type SecureString --name /app/nandemo-oshirase/prod/slac
 
 ## 宛先の登録
 
-[宛先](architecture.md#宛先)ごとに、`/app/nandemo-oshirase/<env>/destinations/<宛先名>` に JSON を置きます。宛先名は、英小文字・数字・`-`・`_` の32文字以内で、先頭は英小文字か数字です。
+宛先は `oshirase dest add` で登録します（[使い方](usage.md#宛先の管理)）。[宛先](architecture.md#宛先)ごとに、`/app/nandemo-oshirase/<env>/destinations/<宛先名>` に次の JSON が保存されます。
 
-```bash
-# Slack のチャンネル（チャンネル ID は、チャンネルの詳細の一番下で確認できる）
-aws ssm put-parameter --type SecureString --name /app/nandemo-oshirase/prod/destinations/rss \
-  --value '{"service": "slack", "channel": "C0123456789"}'
-
-# LINE のユーザーまたはグループ（チャネルアクセストークンは line-channel-token を使う）
-aws ssm put-parameter --type SecureString --name /app/nandemo-oshirase/prod/destinations/family \
-  --value '{"service": "line", "to": "C..."}'
-```
+| 送り先 | 値 | ID の確認方法 |
+|---|---|---|
+| Slack のチャンネル | `{"service": "slack", "channel": "C0123456789"}` | チャンネルの詳細の一番下 |
+| LINE のユーザーまたはグループ | `{"service": "line", "to": "C..."}` | Webhook を受け取った Lambda のログ |
 
 - 足した宛先は、デプロイしなくてもすぐに使えます。変更や削除は、最長15分で反映されます。
 - 登録したら、`POST /notify/<宛先名>` で実際に1件送って確認してください。dry run では、送り先が正しいかは確認できません。
@@ -145,4 +140,5 @@ CLI を実行する AWS 認証情報には、次の権限が必要です。
 | `scheduler:ListSchedules` | `*` |
 | `iam:PassRole` | `{env}-nandemo-oshirase-scheduler-role` |
 | `sts:GetCallerIdentity` | `*` |
-| `lambda:InvokeFunction`（`send` を使う場合のみ） | `{env}-nandemo-oshirase-function` |
+| `ssm:GetParametersByPath` / `GetParameter` / `PutParameter` / `DeleteParameter`（`dest` を使う場合のみ） | `arn:aws:ssm:*:*:parameter/app/nandemo-oshirase/{env}/destinations` と、その下の `/*` |
+| `lambda:InvokeFunction`（`schedule send` を使う場合のみ） | `{env}-nandemo-oshirase-function` |

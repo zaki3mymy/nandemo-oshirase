@@ -14,7 +14,7 @@
 
 ## ドキュメント
 
-- [使い方](docs/usage.md)：`POST /notify` の呼び出し方、宛先の選び方、dry run、`oshirase` CLI
+- [使い方](docs/usage.md)：`POST /notify` の呼び出し方、宛先の選び方、dry run、`oshirase` CLI（定時お知らせと宛先の管理）
 - [アーキテクチャ](docs/architecture.md)：システム構成、再送（冪等性）の仕組み、定時お知らせの仕組み、LINE の利用数の監視
 - [デプロイ](docs/deployment.md)：デプロイの前提、GitHub Secrets、LINE・Slack の認証情報、宛先の登録、本番のテレメトリ、CLI の IAM 権限
 - [リリース](docs/release.md)：タグと GitHub リリース、PR タイトルの規約、バージョンの決め方

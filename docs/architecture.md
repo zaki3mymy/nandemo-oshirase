@@ -48,7 +48,7 @@ Slack の `chat.postMessage` には、LINE の再送キーにあたる公開の�
 
 ## 定時お知らせ
 
-定時のお知らせは、EventBridge Scheduler から Lambda を直接 invoke して送ります（使い方は [使い方](usage.md#定時お知らせoshirase-cli)）。
+定時のお知らせは、EventBridge Scheduler から Lambda を直接 invoke して送ります（使い方は [使い方](usage.md#定時お知らせの管理)）。
 
 送信時刻とメッセージは AWS 上の EventBridge Scheduler にだけ保存され、このリポジトリや Terraform state には残りません。Terraform が管理するのはスケジュールグループ（`{env}-nandemo-oshirase-reminders`）と Scheduler 用 IAM ロールだけです。
 
