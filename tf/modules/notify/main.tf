@@ -7,6 +7,11 @@ locals {
   # Lambda が実行時に読む。値を state に残さないため、data "aws_ssm_parameter" は使わない。
   line_channel_token_parameter = "${var.line_parameter_prefix}/line-channel-token"
   line_user_id_parameter       = "${var.line_parameter_prefix}/line-user-id"
+
+  # Slack の Bot トークンと、宛先ごとの設定も同じ場所に置く。宛先を足すときにデプロイしなくて済むよう、
+  # 宛先の名前は Terraform に書かず、Lambda がリクエストの宛先名からパラメータ名を組み立てる
+  slack_bot_token_parameter    = "${var.line_parameter_prefix}/slack-bot-token"
+  destination_parameter_prefix = "${var.line_parameter_prefix}/destinations"
 }
 
 # Grafana Cloud に OTLP で送るための Authorization ヘッダーの値（Basic <base64(スタックの ID:トークン)>）。
@@ -62,7 +67,12 @@ resource "aws_iam_role_policy" "lambda_read_line_credentials" {
         Action = ["ssm:GetParameters", "ssm:GetParameter"]
         Effect = "Allow"
         Resource = [
-          for name in [local.line_channel_token_parameter, local.line_user_id_parameter] :
+          for name in [
+            local.line_channel_token_parameter,
+            local.line_user_id_parameter,
+            local.slack_bot_token_parameter,
+            "${local.destination_parameter_prefix}/*",
+          ] :
           "arn:aws:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter${name}"
         ]
       }
@@ -130,6 +140,8 @@ resource "aws_lambda_function" "notify" {
     variables = {
       LINE_CHANNEL_TOKEN_PARAM           = local.line_channel_token_parameter
       LINE_USER_ID_PARAM                 = local.line_user_id_parameter
+      SLACK_BOT_TOKEN_PARAM              = local.slack_bot_token_parameter
+      DESTINATION_PARAM_PREFIX           = local.destination_parameter_prefix
       RETRY_KEY_TABLE_NAME               = aws_dynamodb_table.retry_keys.name
       LOG_LEVEL                          = var.log_level
       AWS_LAMBDA_EXEC_WRAPPER            = "/opt/otel-handler"
@@ -193,6 +205,29 @@ resource "aws_api_gateway_integration" "lambda_integration" {
   uri                     = aws_lambda_function.notify.invoke_arn
 }
 
+resource "aws_api_gateway_resource" "notify_destination" {
+  rest_api_id = aws_api_gateway_rest_api.api.id
+  parent_id   = aws_api_gateway_resource.notify.id
+  path_part   = "{destination}"
+}
+
+resource "aws_api_gateway_method" "notify_destination_post" {
+  rest_api_id      = aws_api_gateway_rest_api.api.id
+  resource_id      = aws_api_gateway_resource.notify_destination.id
+  http_method      = "POST"
+  authorization    = "NONE"
+  api_key_required = true
+}
+
+resource "aws_api_gateway_integration" "notify_destination_integration" {
+  rest_api_id             = aws_api_gateway_rest_api.api.id
+  resource_id             = aws_api_gateway_resource.notify_destination.id
+  http_method             = aws_api_gateway_method.notify_destination_post.http_method
+  integration_http_method = "POST"
+  type                    = "AWS_PROXY"
+  uri                     = aws_lambda_function.notify.invoke_arn
+}
+
 resource "aws_lambda_permission" "api_gateway" {
   statement_id  = "AllowAPIGatewayInvoke"
   action        = "lambda:InvokeFunction"
@@ -251,6 +286,7 @@ resource "aws_api_gateway_integration" "docs_integration" {
 resource "aws_api_gateway_deployment" "deployment" {
   depends_on = [
     aws_api_gateway_integration.lambda_integration,
+    aws_api_gateway_integration.notify_destination_integration,
     aws_api_gateway_integration.webhook_integration,
     aws_api_gateway_integration.docs_integration,
   ]
@@ -265,6 +301,9 @@ resource "aws_api_gateway_deployment" "deployment" {
       aws_api_gateway_resource.notify,
       aws_api_gateway_method.notify_post,
       aws_api_gateway_integration.lambda_integration,
+      aws_api_gateway_resource.notify_destination,
+      aws_api_gateway_method.notify_destination_post,
+      aws_api_gateway_integration.notify_destination_integration,
       aws_api_gateway_resource.webhook,
       aws_api_gateway_method.webhook_post,
       aws_api_gateway_integration.webhook_integration,

@@ -18,13 +18,15 @@ ENV = {"LINE_CHANNEL_TOKEN": "test_token", "LINE_USER_ID": "test_user"}
 SCHEDULE_ARN = "arn:aws:scheduler:ap-northeast-1:123456789012:schedule/g/gomi"
 
 
-def scheduler_event(messages: list[str], dry_run: bool = False) -> Any:
+def scheduler_event(
+    messages: list[str], dry_run: bool = False, destination: str | None = None
+) -> Any:
     """Return the event the Lambda receives for a schedule created by the CLI.
 
     EventBridge Scheduler replaces the context attribute placeholder in the input
     with the actual schedule ARN before invoking the target.
     """
-    raw = cli.build_input(messages, dry_run=dry_run).replace(
+    raw = cli.build_input(messages, dry_run=dry_run, destination=destination).replace(
         cli.SCHEDULE_ARN_PLACEHOLDER, SCHEDULE_ARN
     )
     return json.loads(raw)
@@ -87,3 +89,22 @@ def test_cli_dry_run_input_is_validated_without_sending():
 
 def test_cli_input_without_dry_run_has_no_dry_run_key():
     assert "dry_run" not in scheduler_event(["hello"])
+
+
+def test_destination_patterns_match():
+    assert cli.DESTINATION_PATTERN == lambda_function.DESTINATION_PATTERN
+
+
+def test_cli_destination_is_used_by_lambda():
+    event = scheduler_event(["hello"], destination="rss")
+    env = {
+        "DESTINATIONS": '{"rss": {"service": "slack", "channel": "C1"}}',
+        "SLACK_BOT_TOKEN": "xoxb-test",
+    }
+
+    with patch.dict(os.environ, env, clear=True):
+        with patch.object(lambda_function, "post_slack_message") as mock_post:
+            mock_post.return_value = {"statusCode": 200, "body": "{}"}
+            lambda_function.lambda_handler(event, None)
+
+    mock_post.assert_called_once_with("hello", "xoxb-test", "C1")
