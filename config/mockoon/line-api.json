@@ -1,7 +1,7 @@
 {
   "uuid": "f912013c-d633-413d-803c-e2d8368afad9",
   "lastMigration": 32,
-  "name": "LINE API stub",
+  "name": "LINE API and Slack API stub",
   "endpointPrefix": "",
   "latency": 0,
   "port": 3000,
@@ -239,6 +239,106 @@
         }
       ],
       "responseMode": null
+    },
+    {
+      "uuid": "f82d0926-5796-50ff-81e0-53a0132faa6b",
+      "type": "http",
+      "documentation": "Stub for Slack chat.postMessage",
+      "method": "post",
+      "endpoint": "api/chat.postMessage",
+      "responses": [
+        {
+          "uuid": "c89a9f84-f13f-5d45-8c17-25aa5566822b",
+          "body": "{\"ok\": false, \"error\": \"channel_not_found\"}",
+          "latency": 0,
+          "statusCode": 200,
+          "label": "Simulated error (Slack returns 200) when request body contains __error__",
+          "headers": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "bodyType": "INLINE",
+          "filePath": "",
+          "databucketID": "",
+          "sendFileAsBody": false,
+          "rules": [
+            {
+              "target": "body",
+              "modifier": "",
+              "value": ".*__error__.*",
+              "invert": false,
+              "operator": "regex"
+            }
+          ],
+          "rulesOperator": "OR",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": false,
+          "crudKey": "id",
+          "callbacks": []
+        },
+        {
+          "uuid": "5c49fd24-e16f-5930-a335-5add8d226b11",
+          "body": "{\"ok\": true, \"ts\": \"1503435956.000247\"}",
+          "latency": 0,
+          "statusCode": 200,
+          "label": "",
+          "headers": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "bodyType": "INLINE",
+          "filePath": "",
+          "databucketID": "",
+          "sendFileAsBody": false,
+          "rules": [],
+          "rulesOperator": "OR",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": true,
+          "crudKey": "id",
+          "callbacks": []
+        }
+      ],
+      "responseMode": null
+    },
+    {
+      "uuid": "6d3efc09-bd5d-5685-8916-725dc70b1426",
+      "type": "http",
+      "documentation": "Stub for Slack auth.test (checks the token without posting)",
+      "method": "post",
+      "endpoint": "api/auth.test",
+      "responses": [
+        {
+          "uuid": "0bf676d5-c253-5110-a2ec-077a1f8a8d32",
+          "body": "{\"ok\": true}",
+          "latency": 0,
+          "statusCode": 200,
+          "label": "",
+          "headers": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "bodyType": "INLINE",
+          "filePath": "",
+          "databucketID": "",
+          "sendFileAsBody": false,
+          "rules": [],
+          "rulesOperator": "OR",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": true,
+          "crudKey": "id",
+          "callbacks": []
+        }
+      ],
+      "responseMode": null
     }
   ],
   "rootChildren": [
@@ -257,6 +357,14 @@
     {
       "type": "route",
       "uuid": "814c493b-a424-4e69-8395-c25a4c5e9df1"
+    },
+    {
+      "type": "route",
+      "uuid": "f82d0926-5796-50ff-81e0-53a0132faa6b"
+    },
+    {
+      "type": "route",
+      "uuid": "6d3efc09-bd5d-5685-8916-725dc70b1426"
     }
   ],
   "proxyMode": false,

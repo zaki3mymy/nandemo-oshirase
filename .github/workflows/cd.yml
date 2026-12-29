@@ -303,6 +303,30 @@ jobs:
             exit 1
           fi
 
+      # 存在しない宛先を指定して、404 が返ることを確かめる（dry run なので、宛先があっても送信しない）。
+      # SSM の権限が足りないと 500、API Gateway のパスがないと 403 になるので、どちらの漏れにも気づける。
+      # Slack の宛先やトークンが登録されていない環境でも動く
+      - name: Test POST /notify/{destination}
+        run: |
+          API_ENDPOINT=$(cd ${{ steps.config.outputs.tf_dir }} && terraform output -raw api_endpoint)
+          API_KEY=$(cd ${{ steps.config.outputs.tf_dir }} && terraform output -raw api_key)
+          echo "::add-mask::$API_KEY"
+
+          HTTP_STATUS=$(curl -s -o response.json -w "%{http_code}" -X POST "$API_ENDPOINT/ci-unknown" \
+            -H "x-api-key: $API_KEY" \
+            -H "Content-Type: application/json" \
+            -d '{"message": "CI smoke test", "dry_run": true}')
+
+          echo "Status: $HTTP_STATUS"
+          cat response.json
+          echo
+
+          if [ "$HTTP_STATUS" != "404" ] || ! grep -qF "Unknown destination: ci-unknown" response.json; then
+            echo "POST /notify/{destination} test failed! Expected 404"
+            exit 1
+          fi
+          echo "POST /notify/{destination} test passed!"
+
       # スケジューラーの発火のテストは数分かかるので、Lambda やスケジューラーの動きが変わりうる変更があるときだけ動かす。
       # Lambda は /docs のバージョンのためにデプロイのたびに更新されるので、Lambda の更新の有無では決められない。
       # 直前のコミットではなく最後に成功した CD のコミットと比べ、キャンセル・失敗した CD の変更も見落とさないようにする。

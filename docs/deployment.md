@@ -46,6 +46,36 @@ aws ssm put-parameter --type SecureString --name /app/nandemo-oshirase/prod/line
 - Lambda は読み込んだ値を15分間キャッシュします。値を更新した場合、デプロイし直さなくても最長15分で反映されます。
 - ローカル実行（podman-compose）では、`.env.local` の `LINE_CHANNEL_TOKEN` と `LINE_USER_ID` が直接使われます（SSM は参照しません）。
 
+## Slack の Bot トークン（SSM Parameter Store）
+
+Slack の宛先を使う環境では、Bot トークンを SecureString で置きます。Slack の宛先を使わない環境では要りません。
+
+1. [Slack アプリ](https://api.slack.com/apps)を作り、Bot Token Scopes に `chat:write` を足して、ワークスペースにインストールします。
+2. Bot User OAuth Token（`xoxb-...`）を置きます。
+
+```bash
+aws ssm put-parameter --type SecureString --name /app/nandemo-oshirase/prod/slack-bot-token --value 'xoxb-...'
+```
+
+3. 送り先のチャンネルに Bot を招待します（`/invite @<アプリ名>`）。
+
+## 宛先の登録
+
+[宛先](architecture.md#宛先)ごとに、`/app/nandemo-oshirase/<env>/destinations/<宛先名>` に JSON を置きます。宛先名は、英小文字・数字・`-`・`_` の32文字以内で、先頭は英小文字か数字です。
+
+```bash
+# Slack のチャンネル（チャンネル ID は、チャンネルの詳細の一番下で確認できる）
+aws ssm put-parameter --type SecureString --name /app/nandemo-oshirase/prod/destinations/rss \
+  --value '{"service": "slack", "channel": "C0123456789"}'
+
+# LINE のユーザーまたはグループ（チャネルアクセストークンは line-channel-token を使う）
+aws ssm put-parameter --type SecureString --name /app/nandemo-oshirase/prod/destinations/family \
+  --value '{"service": "line", "to": "C..."}'
+```
+
+- 足した宛先は、デプロイしなくてもすぐに使えます。変更や削除は、最長15分で反映されます。
+- 登録したら、`POST /notify/<宛先名>` で実際に1件送って確認してください。dry run では、送り先が正しいかは確認できません。
+
 ## 本番環境のOTelテレメトリ
 
 Lambdaには OTel の Python計装レイヤーと Collectorレイヤー（どちらも [opentelemetry-lambda](https://github.com/open-telemetry/opentelemetry-lambda) のコミュニティ製）をアタッチしています。アプリが送ったトレース・メトリクス・ログを Collector が受け取り、Grafana Cloud に OTLP で送ります。

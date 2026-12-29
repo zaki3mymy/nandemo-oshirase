@@ -4,6 +4,7 @@ import http.client
 import json
 import logging
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -22,12 +23,16 @@ _log_level = logging.getLevelNamesMapping().get(
 )
 logger.setLevel(_log_level)
 
-# LINE API から応答がないときに打ち切る時間。Lambda のタイムアウトで強制終了されると、エラーのログも
-# 失敗の件数も残らないため。接続や受信の1回ごとにかかり、リクエスト全体の上限ではないので、
-# 遅い応答が何バッチも続くと、Lambda のタイムアウトに達しうる
-LINE_API_TIMEOUT_SECONDS = 10
+# LINE API・Slack API から応答がないときに打ち切る時間。Lambda のタイムアウトで強制終了されると、
+# エラーのログも失敗の件数も残らないため。接続や受信の1回ごとにかかり、
+# リクエスト全体の上限ではないので、遅い応答が何バッチも続くと、Lambda のタイムアウトに達しうる
+API_TIMEOUT_SECONDS = 10
 # 実行の終わりにログを flush するときに待つ最大の時間。送り先は同じ実行環境の Collector（localhost）
 LOG_FLUSH_TIMEOUT_MILLIS = 5000
+# Slack はこれより長いメッセージを、エラーにせずに切り捨てる
+SLACK_MAX_TEXT_LENGTH = 40000
+# 宛先の名前。oshirase CLI（oshirase_cli.main.DESTINATION_PATTERN）と一致させること
+DESTINATION_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 
 _tracer = trace.get_tracer("nandemo_oshirase")
 _meter = metrics.get_meter("nandemo_oshirase")
@@ -36,6 +41,11 @@ _notification_counter = _meter.create_counter(
     "line.notifications.sent",
     unit="1",
     description="Number of LINE notifications sent",
+)
+_slack_notification_counter = _meter.create_counter(
+    "slack.notifications.sent",
+    unit="1",
+    description="Number of Slack notifications sent",
 )
 _batch_count_histogram = _meter.create_histogram(
     "line.messages.batch_count",
@@ -59,6 +69,8 @@ class ScheduledEvent(TypedDict):
     schedule_arn: NotRequired[str]
     # True のときは LINE に送信しない（CD の発火テスト用。oshirase add --dry-run で作る）
     dry_run: NotRequired[bool]
+    # 宛先の名前（oshirase add --to で付ける）。無いときは既定の LINE の宛先に送る
+    destination: NotRequired[str]
 
 
 class LambdaResponse(TypedDict):
@@ -157,21 +169,22 @@ def split_into_batches(messages: list[LineMessage], batch_size: int = 5) -> list
     return [messages[i : i + batch_size] for i in range(0, len(messages), batch_size)]
 
 
-def _post_line_api(
+def _post_json(
+    api_name: str,
+    base_url: str,
     path: str,
     payload: dict[str, Any],
-    channel_token: str,
+    token: str,
     extra_headers: dict[str, str] | None = None,
 ) -> LambdaResponse:
-    """POST a JSON payload to the LINE Messaging API.
+    """POST a JSON payload to an API with a bearer token.
 
-    LINE API のエラーは statusCode と {"error": reason} に変換して返す（例外にはしない）。
+    API のエラーは statusCode と {"error": reason} に変換して返す（例外にはしない）。
     """
-    base_url = os.environ.get("LINE_API_BASE_URL", "https://api.line.me")
     url = f"{base_url}{path}"
     headers = {
         "Content-Type": "application/json",
-        "Authorization": f"Bearer {channel_token}",
+        "Authorization": f"Bearer {token}",
         **(extra_headers or {}),
     }
     body = json.dumps(payload).encode("utf-8")
@@ -184,24 +197,55 @@ def _post_line_api(
     )
 
     try:
-        with urllib.request.urlopen(request, timeout=LINE_API_TIMEOUT_SECONDS) as response:
+        with urllib.request.urlopen(request, timeout=API_TIMEOUT_SECONDS) as response:
             status = response.status
             response_body = response.read().decode("utf-8")
-            logger.info("LINE API %s responded with status %d", path, status)
+            logger.info("%s %s responded with status %d", api_name, path, status)
             return {"statusCode": status, "body": response_body}
     except urllib.error.HTTPError as e:
-        logger.error("LINE API %s error: status=%d reason=%s", path, e.code, e.reason)
+        logger.error("%s %s error: status=%d reason=%s", api_name, path, e.code, e.reason)
         return {"statusCode": e.code, "body": json.dumps({"error": e.reason})}
     except urllib.error.URLError as e:
-        logger.error("LINE API %s connection error: %s", path, e.reason)
+        logger.error("%s %s connection error: %s", api_name, path, e.reason)
         return {"statusCode": 502, "body": json.dumps({"error": str(e.reason)})}
-    # 接続した後のタイムアウトや切断は、URLError に包まれない。LINE が受け付けたかは分からない
+    # 接続した後のタイムアウトや切断は、URLError に包まれない。相手が受け付けたかは分からない
     except TimeoutError:
-        logger.error("LINE API %s timed out", path)
-        return {"statusCode": 504, "body": json.dumps({"error": "LINE API timed out"})}
+        logger.error("%s %s timed out", api_name, path)
+        return {"statusCode": 504, "body": json.dumps({"error": f"{api_name} timed out"})}
     except (OSError, http.client.HTTPException) as e:
-        logger.error("LINE API %s connection lost: %s", path, e)
+        logger.error("%s %s connection lost: %s", api_name, path, e)
         return {"statusCode": 502, "body": json.dumps({"error": str(e)})}
+
+
+def _post_line_api(
+    path: str,
+    payload: dict[str, Any],
+    channel_token: str,
+    extra_headers: dict[str, str] | None = None,
+) -> LambdaResponse:
+    base_url = os.environ.get("LINE_API_BASE_URL", "https://api.line.me")
+    return _post_json("LINE API", base_url, path, payload, channel_token, extra_headers)
+
+
+def _post_slack_api(method: str, payload: dict[str, Any], bot_token: str) -> LambdaResponse:
+    """POST to the Slack Web API.
+
+    Slack は失敗しても HTTP 200 で {"ok": false, "error": "..."} を返すので、502 に変換する。
+    """
+    base_url = os.environ.get("SLACK_API_BASE_URL", "https://slack.com")
+    result = _post_json("Slack API", base_url, f"/api/{method}", payload, bot_token)
+    if result["statusCode"] != 200:
+        return result
+
+    try:
+        data = json.loads(result["body"])
+    except json.JSONDecodeError:
+        data = None
+    if isinstance(data, dict) and data.get("ok") is True:
+        return result
+    reason = data.get("error") if isinstance(data, dict) else "invalid response"
+    logger.error("Slack API %s failed: %s", method, reason)
+    return {"statusCode": 502, "body": json.dumps({"error": f"Slack API error: {reason}"})}
 
 
 @_tracer.start_as_current_span("push_messages")
@@ -243,6 +287,33 @@ def validate_push_messages(messages: list[LineMessage], channel_token: str) -> L
 
     logger.info("Validating %d message(s) with LINE API", len(messages))
     return _post_line_api("/v2/bot/message/validate/push", {"messages": messages}, channel_token)
+
+
+def escape_slack_text(text: str) -> str:
+    """Escape the characters that Slack treats as control characters.
+
+    エスケープしないと、<!channel> などがメンションになり、LINE と同じ文面で届かない。
+    """
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+@_tracer.start_as_current_span("post_slack_message")
+def post_slack_message(text: str, bot_token: str, channel: str) -> LambdaResponse:
+    result = _post_slack_api(
+        "chat.postMessage",
+        # 呼び出し元は宛先のサービスを知らないので、* や _ を装飾にせず、LINE と同じ文字で表示する
+        {"channel": channel, "text": text, "mrkdwn": False},
+        bot_token,
+    )
+    status = "success" if result["statusCode"] == 200 else "error"
+    _slack_notification_counter.add(1, {"status": status})
+    return result
+
+
+@_tracer.start_as_current_span("validate_slack_token")
+def validate_slack_token(bot_token: str) -> LambdaResponse:
+    """Check the bot token without posting. チャンネルに投稿できるかは確認できない。"""
+    return _post_slack_api("auth.test", {}, bot_token)
 
 
 @_tracer.start_as_current_span("handle_webhook")
@@ -303,7 +374,24 @@ class LineCredentials(NamedTuple):
     user_id: str
 
 
+class SlackTarget(NamedTuple):
+    bot_token: str
+    channel: str
+
+
 class MissingCredentialError(Exception):
+    pass
+
+
+class ParameterNotFoundError(MissingCredentialError):
+    pass
+
+
+class UnknownDestinationError(Exception):
+    pass
+
+
+class InvalidDestinationError(Exception):
     pass
 
 
@@ -314,6 +402,7 @@ CREDENTIALS_CACHE_TTL_SECONDS = 15 * 60
 _CREDENTIAL_SOURCES = {
     "channel_token": ("LINE_CHANNEL_TOKEN", "LINE_CHANNEL_TOKEN_PARAM"),
     "user_id": ("LINE_USER_ID", "LINE_USER_ID_PARAM"),
+    "slack_bot_token": ("SLACK_BOT_TOKEN", "SLACK_BOT_TOKEN_PARAM"),
 }
 
 _ssm_client: Any = None
@@ -358,21 +447,20 @@ def _read_ssm_parameters(names: list[str]) -> dict[str, str]:
 
     from botocore.exceptions import BotoCoreError, ClientError
 
-    with _tracer.start_as_current_span("load_line_credentials_from_ssm"):
+    with _tracer.start_as_current_span("load_parameters_from_ssm"):
         try:
             response = _get_ssm_client().get_parameters(Names=missing, WithDecryption=True)
         except ClientError as e:
             code = e.response.get("Error", {}).get("Code", "Unknown")
-            raise MissingCredentialError(
-                f"Failed to read LINE credentials from SSM ({code})"
-            ) from e
+            # つなげると、トレースに送られるスタックトレースに、アカウント ID を含む ARN が入る
+            raise MissingCredentialError(f"Failed to read parameters from SSM ({code})") from None
         except BotoCoreError as e:
             raise MissingCredentialError(
-                f"Failed to read LINE credentials from SSM ({type(e).__name__})"
+                f"Failed to read parameters from SSM ({type(e).__name__})"
             ) from e
 
     if response.get("InvalidParameters"):
-        raise MissingCredentialError(
+        raise ParameterNotFoundError(
             f"SSM parameter not found: {', '.join(response['InvalidParameters'])}"
         )
 
@@ -380,22 +468,23 @@ def _read_ssm_parameters(names: list[str]) -> dict[str, str]:
     for param in response["Parameters"]:
         _ssm_cache[param["Name"]] = (param["Value"], expires_at)
         result[param["Name"]] = param["Value"]
-    logger.info("Loaded %d LINE credential(s) from SSM", len(response["Parameters"]))
+    logger.info("Loaded %d parameter(s) from SSM", len(response["Parameters"]))
     return result
 
 
-def load_line_credentials() -> LineCredentials:
-    """Resolve LINE credentials.
+def _load_credentials(*fields: str) -> dict[str, str]:
+    """Resolve the credentials in ``_CREDENTIAL_SOURCES``.
 
-    Each value is taken from its environment variable (``LINE_CHANNEL_TOKEN`` /
-    ``LINE_USER_ID``) if set, otherwise read from the SSM parameter named by
-    ``LINE_CHANNEL_TOKEN_PARAM`` / ``LINE_USER_ID_PARAM``.
+    Each value is taken from its environment variable (e.g. ``LINE_CHANNEL_TOKEN``) if set,
+    otherwise read from the SSM parameter named by the other one
+    (e.g. ``LINE_CHANNEL_TOKEN_PARAM``).
 
     Raises MissingCredentialError if any value cannot be resolved.
     """
     values: dict[str, str] = {}
     params: dict[str, str] = {}
-    for field, (env_name, param_env_name) in _CREDENTIAL_SOURCES.items():
+    for field in fields:
+        env_name, param_env_name = _CREDENTIAL_SOURCES[field]
         if direct := os.environ.get(env_name):
             values[field] = direct
         elif param_name := os.environ.get(param_env_name):
@@ -413,13 +502,66 @@ def load_line_credentials() -> LineCredentials:
                 raise MissingCredentialError(f"SSM parameter is empty: {param_name}")
             values[field] = value
 
+    return values
+
+
+def load_line_credentials() -> LineCredentials:
+    values = _load_credentials("channel_token", "user_id")
     return LineCredentials(values["channel_token"], values["user_id"])
+
+
+def _read_destination(name: str) -> dict[str, Any]:
+    """Read the settings of a destination from ``DESTINATIONS`` (local) or SSM."""
+    if local := os.environ.get("DESTINATIONS"):
+        settings = json.loads(local).get(name)
+        if settings is None:
+            raise UnknownDestinationError(f"Unknown destination: {name}")
+        return settings
+
+    prefix = os.environ.get("DESTINATION_PARAM_PREFIX")
+    if not prefix:
+        raise MissingCredentialError("DESTINATION_PARAM_PREFIX environment variable not set")
+    param_name = f"{prefix}/{name}"
+    try:
+        value = _read_ssm_parameters([param_name])[param_name]
+    except ParameterNotFoundError as e:
+        raise UnknownDestinationError(f"Unknown destination: {name}") from e
+    try:
+        return json.loads(value)
+    except json.JSONDecodeError:
+        # 例外には値（送信先の ID など）が入るので、つなげない
+        raise InvalidDestinationError(f"Destination {name} is not valid JSON") from None
+
+
+def resolve_target(destination: str | None) -> LineCredentials | SlackTarget:
+    """Resolve a destination name to where and how to send.
+
+    None のときは、宛先の指定がない今までの呼び出しなので、既定の LINE の宛先を返す。
+    """
+    if destination is None:
+        return load_line_credentials()
+
+    # 名前は SSM のパラメータ名の一部になるので、/ などで別のパラメータを読まれないようにする
+    if not DESTINATION_PATTERN.fullmatch(destination):
+        raise UnknownDestinationError("Unknown destination: invalid name")
+    trace.get_current_span().set_attribute("notify.destination", destination)
+
+    match _read_destination(destination):
+        case {"service": "line", "to": str(to)} if to:
+            return LineCredentials(_load_credentials("channel_token")["channel_token"], to)
+        case {"service": "slack", "channel": str(channel)} if channel:
+            return SlackTarget(_load_credentials("slack_bot_token")["slack_bot_token"], channel)
+        case _:
+            raise InvalidDestinationError(f"Destination {destination} has invalid settings")
 
 
 # 同じリクエストの再送とみなす時間。この時間内に同じリクエストが届いたら、同じ再送キー
 # （X-Line-Retry-Key）で LINE に送り、送信済みのバッチは LINE が送らずに 409 を返す。
 # この時間を過ぎた再送は新しい再送キーで送るので、別のメッセージとして届く。
 RETRY_KEY_TTL_SECONDS = 15 * 60
+# Slack に投稿している間、同じメッセージをほかの実行に投稿させない時間。実行が途中で止まっても
+# 再送できるよう短くするが、投稿中に切れないよう、Lambda のタイムアウト（30秒）よりは長くする
+SLACK_POSTING_TTL_SECONDS = 35
 
 _dynamodb_client: Any = None
 
@@ -450,16 +592,20 @@ def _batch_key(user_id: str, messages: list[str], batch_index: int) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-@_tracer.start_as_current_span("get_retry_key")
-def get_retry_key(table_name: str, batch_key: str) -> str:
-    """Return the retry key for the batch, creating one if none is valid.
+def _aws_error_name(error: Exception) -> str:
+    # str(error) にはアカウント ID を含む ARN が入ることがあるので、エラーの種類だけを返す
+    response = getattr(error, "response", {})
+    return response.get("Error", {}).get("Code") or type(error).__name__
 
-    条件付き書き込みで、有効期限内の再送キーがなければ新しい再送キーを書く。
-    すでにあれば（再送や、別の実行環境での同時の処理）、その再送キーを返す。
+
+def _put_unless_valid(
+    table_name: str, key: str, attributes: dict[str, str], ttl_seconds: int
+) -> dict[str, str] | None:
+    """Store an item unless a valid one exists. すでに有効な項目があれば、書かずにそれを返す。
+
     DynamoDB の TTL による削除は遅れることがあるので、期限切れは expires_at で判定する。
     """
     now = int(time.time())
-    retry_key = str(uuid.uuid4())
 
     from botocore.exceptions import BotoCoreError, ClientError
 
@@ -467,29 +613,139 @@ def get_retry_key(table_name: str, batch_key: str) -> str:
         _get_dynamodb_client().put_item(
             TableName=table_name,
             Item={
-                "pk": {"S": batch_key},
-                "retry_key": {"S": retry_key},
-                "expires_at": {"N": str(now + RETRY_KEY_TTL_SECONDS)},
+                "pk": {"S": key},
+                "expires_at": {"N": str(now + ttl_seconds)},
+                **{name: {"S": value} for name, value in attributes.items()},
             },
             ConditionExpression="attribute_not_exists(pk) OR expires_at <= :now",
             ExpressionAttributeValues={":now": {"N": str(now)}},
             ReturnValuesOnConditionCheckFailure="ALL_OLD",
         )
     except ClientError as e:
-        code = e.response.get("Error", {}).get("Code", "Unknown")
+        code = _aws_error_name(e)
         if code != "ConditionalCheckFailedException":
-            raise RetryKeyError(f"Failed to store retry key in DynamoDB ({code})") from e
-        existing = e.response.get("Item", {}).get("retry_key", {}).get("S")
-        if not existing:
-            raise RetryKeyError("Retry key not found in DynamoDB item") from e
-        logger.info("Reusing retry key for a resent batch")
-        trace.get_current_span().set_attribute("line.retry_key_reused", True)
-        return existing
+            # つなげると、トレースに送られるスタックトレースに、アカウント ID を含む ARN が入る
+            raise RetryKeyError(f"Failed to write to DynamoDB ({code})") from None
+        item = e.response.get("Item", {})
+        return {name: value["S"] for name, value in item.items() if "S" in value}
     except BotoCoreError as e:
-        raise RetryKeyError(f"Failed to store retry key in DynamoDB ({type(e).__name__})") from e
+        raise RetryKeyError(f"Failed to write to DynamoDB ({_aws_error_name(e)})") from e
+    return None
 
-    trace.get_current_span().set_attribute("line.retry_key_reused", False)
-    return retry_key
+
+@_tracer.start_as_current_span("get_retry_key")
+def get_retry_key(table_name: str, batch_key: str) -> str:
+    """Return the retry key for the batch, creating one if none is valid.
+
+    すでにあれば（再送や、別の実行環境での同時の処理）、その再送キーを返す。
+    """
+    retry_key = str(uuid.uuid4())
+    existing = _put_unless_valid(
+        table_name, batch_key, {"retry_key": retry_key}, RETRY_KEY_TTL_SECONDS
+    )
+    trace.get_current_span().set_attribute("line.retry_key_reused", existing is not None)
+    if existing is None:
+        return retry_key
+    if not existing.get("retry_key"):
+        raise RetryKeyError("Retry key not found in DynamoDB item")
+    logger.info("Reusing retry key for a resent batch")
+    return existing["retry_key"]
+
+
+def _finish_slack_message(table_name: str, message_key: str, posted: bool) -> None:
+    """Replace the "posting" record with the result of posting.
+
+    失敗したときは期限切れにして、すぐに再送できるようにする。
+    """
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    # 期限切れを 0 で表すと、DynamoDB の TTL は5年より前の期限の項目を消さないので、残り続ける
+    expires_at = int(time.time()) + (RETRY_KEY_TTL_SECONDS if posted else 0)
+    try:
+        _get_dynamodb_client().put_item(
+            TableName=table_name,
+            Item={
+                "pk": {"S": message_key},
+                "expires_at": {"N": str(expires_at)},
+                "status": {"S": "posted" if posted else "failed"},
+            },
+        )
+    except (ClientError, BotoCoreError) as e:
+        # 投稿は済んでいることがある。失敗として返すと再送されて二重に届くので、エラーにしない
+        logger.error("Failed to record the result of a Slack message (%s)", _aws_error_name(e))
+
+
+def deliver_slack_messages(
+    raw_messages: list[str], bot_token: str, channel: str, dry_run: bool = False
+) -> LambdaResponse:
+    """Post each message to a Slack channel.
+
+    Slack には LINE の再送キーにあたる公開の仕組みがない。投稿の前に「投稿済み」と記録すると、
+    結果が分からないまま失敗したメッセージが再送でも届かないので、投稿の前は短い期限の
+    「投稿中」だけを記録し、成功したあとに「投稿済み」に書き換える。
+    """
+    if dry_run:
+        trace.get_current_span().set_attribute("notify.dry_run", True)
+    messages = validate_messages(raw_messages)
+    if not messages:
+        logger.warning("No valid messages after validation")
+        return {"statusCode": 400, "body": json.dumps({"error": "No valid messages to send"})}
+
+    texts = [escape_slack_text(message) for message in messages]
+    if any(len(text) > SLACK_MAX_TEXT_LENGTH for text in texts):
+        error = (
+            f"Message is too long for Slack (max {SLACK_MAX_TEXT_LENGTH} characters "
+            "after escaping &, < and >)"
+        )
+        logger.warning("%s", error)
+        return {"statusCode": 400, "body": json.dumps({"error": error})}
+
+    if dry_run:
+        result = validate_slack_token(bot_token)
+        if result["statusCode"] != 200:
+            return result
+        return {
+            "statusCode": 200,
+            "body": json.dumps({"message": f"Dry run: would send {len(messages)} message(s)"}),
+        }
+
+    table_name = os.environ.get("RETRY_KEY_TABLE_NAME")
+    for i, text in enumerate(texts, start=1):
+        message_key = _batch_key(f"slack:{channel}", messages, i)
+        if table_name:
+            try:
+                existing = _put_unless_valid(
+                    table_name, message_key, {"status": "posting"}, SLACK_POSTING_TTL_SECONDS
+                )
+            except RetryKeyError as e:
+                logger.error("Message %d: %s", i, e)
+                return {"statusCode": 500, "body": json.dumps({"error": str(e)})}
+            if existing and existing.get("status") == "posted":
+                logger.info("Message %d/%d was already posted, skipping", i, len(texts))
+                continue
+            if existing:
+                error = "The same message is being posted by another request"
+                logger.warning("Message %d/%d: %s", i, len(texts), error)
+                return {"statusCode": 503, "body": json.dumps({"error": error})}
+        result = post_slack_message(text, bot_token, channel)
+        if table_name:
+            _finish_slack_message(table_name, message_key, posted=result["statusCode"] == 200)
+        if result["statusCode"] != 200:
+            logger.error("Message %d/%d failed: %s", i, len(texts), result)
+            return result
+
+    return {
+        "statusCode": 200,
+        "body": json.dumps({"message": f"Successfully sent {len(messages)} message(s)"}),
+    }
+
+
+def deliver(
+    target: LineCredentials | SlackTarget, messages: list[str], dry_run: bool
+) -> LambdaResponse:
+    if isinstance(target, SlackTarget):
+        return deliver_slack_messages(messages, target.bot_token, target.channel, dry_run=dry_run)
+    return deliver_messages(messages, target.channel_token, target.user_id, dry_run=dry_run)
 
 
 def deliver_messages(
@@ -568,10 +824,13 @@ def deliver_messages(
 
 
 @_tracer.start_as_current_span("handle_notify")
-def handle_notify(event: LambdaEvent) -> LambdaResponse:
+def handle_notify(event: LambdaEvent, destination: str | None = None) -> LambdaResponse:
     try:
-        channel_token, user_id = load_line_credentials()
-    except MissingCredentialError as e:
+        target = resolve_target(destination)
+    except UnknownDestinationError as e:
+        logger.warning("%s", e)
+        return {"statusCode": 404, "body": json.dumps({"error": str(e)})}
+    except (MissingCredentialError, InvalidDestinationError) as e:
         logger.error("%s", e)
         return {"statusCode": 500, "body": json.dumps({"error": str(e)})}
 
@@ -584,7 +843,7 @@ def handle_notify(event: LambdaEvent) -> LambdaResponse:
             "body": json.dumps({"error": str(e)}),
         }
 
-    return deliver_messages(request.messages, channel_token, user_id, dry_run=request.dry_run)
+    return deliver(target, request.messages, request.dry_run)
 
 
 @_tracer.start_as_current_span("handle_scheduled")
@@ -599,9 +858,13 @@ def handle_scheduled(event: ScheduledEvent) -> LambdaResponse:
         trace.get_current_span().set_attribute("scheduler.schedule_arn", schedule_arn)
     logger.info("Scheduled invocation (schedule_arn=%s)", schedule_arn)
 
+    destination = event.get("destination")
+    if destination is not None and not isinstance(destination, str):
+        raise ScheduledNotificationError("'destination' of a scheduled event must be a str")
+
     try:
-        channel_token, user_id = load_line_credentials()
-    except MissingCredentialError as e:
+        target = resolve_target(destination)
+    except (MissingCredentialError, UnknownDestinationError, InvalidDestinationError) as e:
         logger.error("%s", e)
         raise ScheduledNotificationError(str(e)) from e
 
@@ -609,7 +872,7 @@ def handle_scheduled(event: ScheduledEvent) -> LambdaResponse:
     if not isinstance(raw_messages, list) or not all(isinstance(m, str) for m in raw_messages):
         raise ScheduledNotificationError("Scheduled event must have 'messages' as a list of str")
 
-    result = deliver_messages(raw_messages, channel_token, user_id, dry_run=is_dry_run(event))
+    result = deliver(target, raw_messages, is_dry_run(event))
     if result["statusCode"] != 200:
         raise ScheduledNotificationError(result["body"])
     return result
@@ -650,5 +913,10 @@ def route(event: LambdaEvent | ScheduledEvent) -> LambdaResponse:
 
     if event.get("httpMethod") == "POST" and event.get("path") == "/webhook":
         return handle_webhook(event)
+
+    # 名前が空の /notify/ も宛先ありとして扱い（404）、既定の宛先に誤って送らないようにする
+    path = event.get("path") or ""
+    if path.startswith("/notify/"):
+        return handle_notify(event, path.removeprefix("/notify/"))
 
     return handle_notify(event)

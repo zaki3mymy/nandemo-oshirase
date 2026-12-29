@@ -65,7 +65,7 @@ def stubs() -> Iterator[Stubs]:
         s3.assert_no_pending_responses()
 
 
-def input_json(messages: list[str], dry_run: bool = False) -> str:
+def input_json(messages: list[str], dry_run: bool = False, destination: str | None = None) -> str:
     payload: dict[str, Any] = {
         "source": SCHEDULER_EVENT_SOURCE,
         "messages": messages,
@@ -73,11 +73,18 @@ def input_json(messages: list[str], dry_run: bool = False) -> str:
     }
     if dry_run:
         payload["dry_run"] = True
+    if destination is not None:
+        payload["destination"] = destination
     return json.dumps(payload, ensure_ascii=False)
 
 
 def schedule_params(
-    name: str, expr: str, messages: list[str], state: str = "ENABLED", dry_run: bool = False
+    name: str,
+    expr: str,
+    messages: list[str],
+    state: str = "ENABLED",
+    dry_run: bool = False,
+    destination: str | None = None,
 ) -> dict[str, Any]:
     return {
         "Name": name,
@@ -89,7 +96,7 @@ def schedule_params(
         "Target": {
             "Arn": FUNCTION_ARN,
             "RoleArn": ROLE_ARN,
-            "Input": input_json(messages, dry_run),
+            "Input": input_json(messages, dry_run, destination),
             "RetryPolicy": {"MaximumRetryAttempts": 3, "MaximumEventAgeInSeconds": 3600},
         },
     }
@@ -101,6 +108,7 @@ def get_response(
     messages: list[str],
     state: str = "ENABLED",
     dry_run: bool = False,
+    destination: str | None = None,
     **overrides: Any,
 ) -> dict[str, Any]:
     res: dict[str, Any] = {
@@ -113,7 +121,7 @@ def get_response(
         "Target": {
             "Arn": FUNCTION_ARN,
             "RoleArn": ROLE_ARN,
-            "Input": input_json(messages, dry_run),
+            "Input": input_json(messages, dry_run, destination),
         },
     }
     res.update(overrides)
@@ -644,3 +652,62 @@ class TestBotoCoreError:
 
         assert main(["list"], stubs.service) == 1
         assert "認証情報" in capsys.readouterr().err
+
+
+class TestDestination:
+    EXPR = "cron(0 21 * * ? *)"
+
+    def _expect_update(self, stubs: Stubs, **params: Any) -> None:
+        stubs.expect_account()
+        stubs.scheduler.add_response(
+            "update_schedule",
+            {"ScheduleArn": "arn"},
+            schedule_params("a", self.EXPR, ["x"], **params),
+        )
+
+    def test_add(self, stubs, capsys):
+        stubs.expect_account()
+        stubs.scheduler.add_response(
+            "create_schedule",
+            {"ScheduleArn": "arn"},
+            schedule_params("a", self.EXPR, ["x"], destination="rss"),
+        )
+
+        argv = ["add", "a", "--daily", "--at", "21:00", "-m", "x", "--to", "rss"]
+        assert main(argv, stubs.service) == 0
+        assert "[宛先: rss]" in capsys.readouterr().out
+
+    @pytest.mark.parametrize("name", ["", "RSS", "a/b", "a" * 33])
+    def test_invalid_name(self, stubs, capsys, name):
+        argv = ["add", "a", "--daily", "--at", "21:00", "-m", "x", "--to", name]
+
+        assert main(argv, stubs.service) == 1
+        assert "宛先は" in capsys.readouterr().err
+
+    def test_change(self, stubs):
+        expect_get(stubs, "a", get_response("a", self.EXPR, ["x"], destination="rss"))
+        self._expect_update(stubs, destination="team")
+
+        assert main(["update", "a", "--to", "team"], stubs.service) == 0
+
+    def test_back_to_default(self, stubs):
+        expect_get(stubs, "a", get_response("a", self.EXPR, ["x"], destination="rss"))
+        self._expect_update(stubs)
+
+        assert main(["update", "a", "--to-default"], stubs.service) == 0
+
+    @pytest.mark.parametrize("argv", [["update", "a", "--dry-run"], ["disable", "a"]])
+    def test_kept_when_other_item_is_changed(self, stubs, argv):
+        expect_get(stubs, "a", get_response("a", self.EXPR, ["x"], destination="rss"))
+        changed = {"dry_run": True} if argv[0] == "update" else {"state": "DISABLED"}
+        self._expect_update(stubs, destination="rss", **changed)
+
+        assert main(argv, stubs.service) == 0
+
+    def test_send(self, stubs):
+        expect_get(stubs, "a", get_response("a", self.EXPR, ["x"], destination="rss"))
+        with patch.object(stubs.service.lambda_client, "invoke") as invoke:
+            invoke.return_value = {"Payload": io.BytesIO(b"{}")}
+            assert main(["send", "a"], stubs.service) == 0
+
+        assert json.loads(invoke.call_args.kwargs["Payload"])["destination"] == "rss"
