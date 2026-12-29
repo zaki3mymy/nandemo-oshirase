@@ -58,6 +58,20 @@ processors:
       - context: log
         statements:
           - replace_pattern(body, "(arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:)[0-9]{12}", "$${1}***")
+  # トレースの ARN にあるアカウント ID も置き換える。AWS の API が失敗すると、計装（botocore）が
+  # エラーの文面（権限不足なら、呼び出したロールの ARN を含む）を span のステータスとイベントに入れる。
+  # アプリが付ける属性（scheduler.schedule_arn）にも ARN が入る。
+  # 属性の名前を並べると、計装が増えたときに漏れるので、すべての属性の値を対象にする
+  transform/redact_traces:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - replace_all_patterns(attributes, "value", "(arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:)[0-9]{12}", "$${1}***")
+          - replace_pattern(status.message, "(arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:)[0-9]{12}", "$${1}***")
+      - context: spanevent
+        statements:
+          - replace_all_patterns(attributes, "value", "(arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:)[0-9]{12}", "$${1}***")
   # Lambda の応答を返してから送るようにする（実行の終わりに Grafana Cloud への送信を待たない）。
   # 送り終わるまで実行環境は止められない。パイプラインの最後に置く
   decouple:
@@ -72,7 +86,7 @@ service:
   pipelines:
     traces:
       receivers: [otlp, telemetryapi]
-      processors: [attributes/faas_invocation_id, coldstart, attributes/redact, resource/redact, decouple]
+      processors: [attributes/faas_invocation_id, coldstart, attributes/redact, resource/redact, transform/redact_traces, decouple]
       exporters: [otlphttp/grafana_cloud]
     metrics:
       receivers: [otlp]
