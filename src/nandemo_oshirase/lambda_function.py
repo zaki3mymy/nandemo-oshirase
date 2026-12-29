@@ -659,7 +659,8 @@ def _finish_slack_message(table_name: str, message_key: str, posted: bool) -> No
     """
     from botocore.exceptions import BotoCoreError, ClientError
 
-    expires_at = int(time.time()) + RETRY_KEY_TTL_SECONDS if posted else 0
+    # 期限切れを 0 で表すと、DynamoDB の TTL は5年より前の期限の項目を消さないので、残り続ける
+    expires_at = int(time.time()) + (RETRY_KEY_TTL_SECONDS if posted else 0)
     try:
         _get_dynamodb_client().put_item(
             TableName=table_name,

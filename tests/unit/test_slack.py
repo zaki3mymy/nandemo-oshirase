@@ -1,6 +1,8 @@
 import json
 import os
+import re
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError
@@ -228,6 +230,16 @@ class TestResend:
 
         assert _posted(post) == ["a", "b", "b", "c"]
 
+    def test_failed_message_can_be_resent_at_once_and_is_deleted_by_ttl(self, table, clock, post):
+        post.return_value = TIMEOUT
+        deliver_slack_messages(["a"], "token", "C1")
+
+        # DynamoDB の TTL は、期限が5年より前の項目を消さない
+        [item] = table.scan(TableName=TABLE)["Items"]
+        assert item["expires_at"]["N"] == str(int(clock[0]))
+        post.return_value = OK
+        assert deliver_slack_messages(["a"], "token", "C1")["statusCode"] == 200
+
     def test_same_text_in_one_request_is_posted_each_time(self, table, clock, post):
         deliver_slack_messages(["a", "a"], "token", "C1")
 
@@ -288,3 +300,11 @@ class TestResend:
         error = EndpointConnectionError(endpoint_url="http://x")
         with patch.object(table, "put_item", side_effect=[{}, error]):
             assert deliver_slack_messages(["a"], "token", "C1")["statusCode"] == 200
+
+
+def test_posting_record_outlives_lambda_timeout():
+    # 投稿中に期限が切れると、同じリクエストが二重に投稿される
+    main_tf = (Path(__file__).parents[2] / "tf/modules/notify/main.tf").read_text()
+    [timeout] = re.findall(r"^  timeout += (\d+)$", main_tf, re.MULTILINE)
+
+    assert int(timeout) < SLACK_POSTING_TTL_SECONDS
