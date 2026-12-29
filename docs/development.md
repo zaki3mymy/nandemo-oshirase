@@ -179,22 +179,26 @@ develop への PR を作ると（下書きも含む）、Claude がレビュー�
 
 ## 自動マージの判定
 
-人が作った develop 向けの PR には、自動でマージしてよいかの判定がコメントされます（`.github/workflows/auto-merge-check.yml`）。CI か Claude のレビューが終わるたびに判定されますが、`CI result` が終わるまではコメントされません。判定が変わると新しいコメントが付き、前のコメントは折りたたまれます。今は判定を表示するだけで、マージは人がします。
+Claude のレビューが終わると、PR を自動でマージしてよいかが判定され、コメントされます（`.github/workflows/claude-review.yml` の `auto-merge-check` ジョブ）。今は判定を表示するだけで、マージは人がします。
 
 次をすべて満たすと「自動でよい」、1つでも満たさないと「人が見る」と表示されます。
 
-- 変えたファイルが、すべて自動でよい範囲にある（範囲は `.github/scripts/auto_merge_check.py` の `ALLOWED_PREFIXES` と `ALLOWED_FILES`）
-- `CI result` が成功している
+- develop 向けの PR で、下書きでも bot が作った PR でもない
+- 変えたファイルが、すべて `auto-merge-check` ジョブの `allowed-paths` にある（`.github/` の下は、書いても「人が見る」になる）
 - Claude のレビューが最新のコミットを見ていて、指摘も「確認できなかったこと」もない
 
-レビューのあとにプッシュすると、CI が終わった時点で「人が見る」に変わります。`@claude review` とコメントすると、最新のコミットで判定し直されます。
+CI の結果は判定に含まれません。必須チェックなので、失敗していればマージできないためです。
 
-判定が合わないと思ったら、`.github/scripts/auto_merge_check.py` の条件を直します。コメントせずに結果だけを見るには、`GITHUB_REPOSITORY=zaki3mymy/nandemo-oshirase python3 .github/scripts/auto_merge_check.py --dry-run <PR の番号>` を実行します。
+レビューのあとにプッシュしても、判定は更新されません。どのコミットの判定かは、コメントの「対象のコミット」で分かります。`@claude review` とコメントすると、最新のコミットで判定し直されます。
+
+下書きを外しても、判定は更新されません。レビューのあとにコミットを足していなければ、Actions の画面で `Auto-merge check` のジョブだけを再実行すると、レビューをやり直さずに判定し直されます。
+
+判定の処理は [zaki3mymy/actions](https://github.com/zaki3mymy/actions) の `auto-merge-check` にあり、手元で試す方法はその README に書いてあります。
 
 ## Dependabot の PR の自動マージ
 
 条件を満たす Dependabot の PR は、CI が通ると自動でマージされます（[#171](https://github.com/zaki3mymy/nandemo-oshirase/issues/171)）。
-CI（`.github/workflows/ci.yml`）の最後の `auto-merge` ジョブが判定し（[zaki3mymy/actions](https://github.com/zaki3mymy/actions) の `auto-merge.yml`）、GitHub の auto-merge を予約します。
+CI（`.github/workflows/ci.yml`）の最後の `auto-merge` ジョブが判定し（[zaki3mymy/actions](https://github.com/zaki3mymy/actions) の `dependabot-auto-merge.yml`）、GitHub の auto-merge を予約します。
 マージは、develop の ruleset の必須チェック（`CI result` と `label-pr-by-title / label-pr-by-title`）がそろった時点で GitHub が行います。
 
 自動でマージされるのは、次をすべて満たす PR です。
