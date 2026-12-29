@@ -14,6 +14,7 @@ from nandemo_oshirase import lambda_function
 from nandemo_oshirase.lambda_function import (
     RETRY_KEY_TTL_SECONDS,
     SLACK_MAX_TEXT_LENGTH,
+    SLACK_POSTING_TTL_SECONDS,
     deliver_slack_messages,
     post_slack_message,
     validate_slack_token,
@@ -242,22 +243,48 @@ class TestResend:
         ("error", "name"),
         [
             (
-                ClientError({"Error": {"Code": "AccessDeniedException"}}, "GetItem"),
+                ClientError({"Error": {"Code": "AccessDeniedException"}}, "PutItem"),
                 "AccessDeniedException",
             ),
             (EndpointConnectionError(endpoint_url="http://x"), "EndpointConnectionError"),
         ],
     )
-    def test_read_error_is_500_without_posting(self, table, post, error, name):
-        with patch.object(table, "get_item", side_effect=error):
+    def test_dynamodb_error_is_500_without_posting(self, table, post, error, name):
+        with patch.object(table, "put_item", side_effect=error):
             result = deliver_slack_messages(["a"], "token", "C1")
 
         assert result["statusCode"] == 500
         assert name in result["body"]
         post.assert_not_called()
 
+    def test_same_request_while_posting_is_503_without_posting(self, table, clock, post):
+        results = []
+
+        def resend_while_posting(*_: Any) -> dict[str, Any]:
+            results.append(deliver_slack_messages(["a"], "token", "C1"))
+            return OK
+
+        post.side_effect = resend_while_posting
+        first = deliver_slack_messages(["a"], "token", "C1")
+
+        assert first["statusCode"] == 200
+        assert [r["statusCode"] for r in results] == [503]
+        assert _posted(post) == ["a"]
+
+    def test_posted_after_interrupted_execution_expires(self, table, clock, post):
+        # Lambda が投稿中に強制終了されると、結果は記録されない
+        post.side_effect = KeyboardInterrupt
+        with pytest.raises(KeyboardInterrupt):
+            deliver_slack_messages(["a"], "token", "C1")
+        post.side_effect = None
+
+        clock[0] += SLACK_POSTING_TTL_SECONDS - 1
+        assert deliver_slack_messages(["a"], "token", "C1")["statusCode"] == 503
+        clock[0] += 1
+        assert deliver_slack_messages(["a"], "token", "C1")["statusCode"] == 200
+
     def test_record_error_after_posting_is_success(self, table, post):
         # 失敗を返すと、呼び出し元が再送して二重に投稿される
         error = EndpointConnectionError(endpoint_url="http://x")
-        with patch.object(table, "put_item", side_effect=error):
+        with patch.object(table, "put_item", side_effect=[{}, error]):
             assert deliver_slack_messages(["a"], "token", "C1")["statusCode"] == 200

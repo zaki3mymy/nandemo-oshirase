@@ -139,7 +139,7 @@ paths:
                     message: "Dry run: would send 1 message(s)"
         "400":
           description: >-
-            Invalid request（Slack の宛先では、1件が40000文字を超えるときも含む）
+            Invalid request（Slack の宛先では、1件が40000文字（&・<・> をエスケープした後の長さ）を超えるときも含む）
           content:
             application/json:
               schema:
@@ -182,6 +182,14 @@ paths:
                 slack:
                   value:
                     error: "Slack API error: not_in_channel"
+        "503":
+          description: >-
+            Slack の宛先で、同じリクエストを別の実行が処理している。
+            時間をおいて再送する（投稿済みのメッセージは送らない）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "504":
           description: >-
             LINE・Slack から応答がなく、送信されたか分からない。

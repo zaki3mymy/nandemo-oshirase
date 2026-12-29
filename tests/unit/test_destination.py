@@ -2,18 +2,25 @@
 
 import json
 import os
+import traceback
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 import boto3
 import pytest
+from botocore.exceptions import ClientError
 from moto import mock_aws
 
 from nandemo_oshirase import lambda_function
 from nandemo_oshirase.lambda_function import (
+    DESTINATION_PATTERN,
     SCHEDULER_EVENT_SOURCE,
+    SLACK_MAX_TEXT_LENGTH,
     LineCredentials,
+    MissingCredentialError,
+    RetryKeyError,
     ScheduledNotificationError,
     lambda_handler,
 )
@@ -213,3 +220,43 @@ class TestScheduled:
 
         with pytest.raises(ScheduledNotificationError, match="broken"):
             _schedule(destination="broken")
+
+
+class TestAccountIdIsNotTraced:
+    """OTel は、span を抜けた例外のスタックトレースを、つながった例外も含めて送る"""
+
+    ERROR = ClientError(
+        {"Error": {"Code": "AccessDeniedException", "Message": "arn:aws:sts::123456789012:x"}},
+        "op",
+    )
+
+    def test_ssm(self):
+        client = MagicMock()
+        client.get_parameters.side_effect = self.ERROR
+        with (
+            patch.object(lambda_function, "_get_ssm_client", return_value=client),
+            pytest.raises(MissingCredentialError) as e,
+        ):
+            lambda_function._read_ssm_parameters(["not-cached"])
+
+        assert "123456789012" not in "".join(traceback.format_exception(e.value))
+
+    def test_dynamodb(self):
+        client = MagicMock()
+        client.put_item.side_effect = self.ERROR
+        with (
+            patch.object(lambda_function, "_get_dynamodb_client", return_value=client),
+            pytest.raises(RetryKeyError) as e,
+        ):
+            lambda_function.get_retry_key("table", "key")
+
+        assert "123456789012" not in "".join(traceback.format_exception(e.value))
+
+
+def test_documented_limits_match_code():
+    root = Path(__file__).parents[2]
+    openapi = (root / "openapi.yaml").read_text()
+
+    assert f'pattern: "^{DESTINATION_PATTERN.pattern}$"' in openapi
+    assert f"{SLACK_MAX_TEXT_LENGTH}文字" in openapi
+    assert f"{SLACK_MAX_TEXT_LENGTH:,}文字" in (root / "docs/usage.md").read_text()

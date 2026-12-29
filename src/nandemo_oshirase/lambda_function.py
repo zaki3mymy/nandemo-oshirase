@@ -452,7 +452,8 @@ def _read_ssm_parameters(names: list[str]) -> dict[str, str]:
             response = _get_ssm_client().get_parameters(Names=missing, WithDecryption=True)
         except ClientError as e:
             code = e.response.get("Error", {}).get("Code", "Unknown")
-            raise MissingCredentialError(f"Failed to read parameters from SSM ({code})") from e
+            # つなげると、トレースに送られるスタックトレースに、アカウント ID を含む ARN が入る
+            raise MissingCredentialError(f"Failed to read parameters from SSM ({code})") from None
         except BotoCoreError as e:
             raise MissingCredentialError(
                 f"Failed to read parameters from SSM ({type(e).__name__})"
@@ -558,6 +559,9 @@ def resolve_target(destination: str | None) -> LineCredentials | SlackTarget:
 # （X-Line-Retry-Key）で LINE に送り、送信済みのバッチは LINE が送らずに 409 を返す。
 # この時間を過ぎた再送は新しい再送キーで送るので、別のメッセージとして届く。
 RETRY_KEY_TTL_SECONDS = 15 * 60
+# Slack に投稿している間、同じメッセージをほかの実行に投稿させない時間。実行が途中で止まっても
+# 再送できるよう短くするが、投稿中に切れないよう、Lambda のタイムアウト（30秒）よりは長くする
+SLACK_POSTING_TTL_SECONDS = 35
 
 _dynamodb_client: Any = None
 
@@ -588,81 +592,86 @@ def _batch_key(user_id: str, messages: list[str], batch_index: int) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-@_tracer.start_as_current_span("get_retry_key")
-def get_retry_key(table_name: str, batch_key: str) -> str:
-    """Return the retry key for the batch, creating one if none is valid.
-
-    条件付き書き込みで、有効期限内の再送キーがなければ新しい再送キーを書く。
-    すでにあれば（再送や、別の実行環境での同時の処理）、その再送キーを返す。
-    DynamoDB の TTL による削除は遅れることがあるので、期限切れは expires_at で判定する。
-    """
-    now = int(time.time())
-    retry_key = str(uuid.uuid4())
-
-    from botocore.exceptions import BotoCoreError, ClientError
-
-    try:
-        _get_dynamodb_client().put_item(
-            TableName=table_name,
-            Item={
-                "pk": {"S": batch_key},
-                "retry_key": {"S": retry_key},
-                "expires_at": {"N": str(now + RETRY_KEY_TTL_SECONDS)},
-            },
-            ConditionExpression="attribute_not_exists(pk) OR expires_at <= :now",
-            ExpressionAttributeValues={":now": {"N": str(now)}},
-            ReturnValuesOnConditionCheckFailure="ALL_OLD",
-        )
-    except ClientError as e:
-        code = e.response.get("Error", {}).get("Code", "Unknown")
-        if code != "ConditionalCheckFailedException":
-            raise RetryKeyError(f"Failed to store retry key in DynamoDB ({code})") from e
-        existing = e.response.get("Item", {}).get("retry_key", {}).get("S")
-        if not existing:
-            raise RetryKeyError("Retry key not found in DynamoDB item") from e
-        logger.info("Reusing retry key for a resent batch")
-        trace.get_current_span().set_attribute("line.retry_key_reused", True)
-        return existing
-    except BotoCoreError as e:
-        raise RetryKeyError(f"Failed to store retry key in DynamoDB ({type(e).__name__})") from e
-
-    trace.get_current_span().set_attribute("line.retry_key_reused", False)
-    return retry_key
-
-
 def _aws_error_name(error: Exception) -> str:
     # str(error) にはアカウント ID を含む ARN が入ることがあるので、エラーの種類だけを返す
     response = getattr(error, "response", {})
     return response.get("Error", {}).get("Code") or type(error).__name__
 
 
-def _is_slack_message_posted(table_name: str, message_key: str) -> bool:
-    from botocore.exceptions import BotoCoreError, ClientError
+def _put_unless_valid(
+    table_name: str, key: str, attributes: dict[str, str], ttl_seconds: int
+) -> dict[str, str] | None:
+    """Store an item unless a valid one exists. すでに有効な項目があれば、書かずにそれを返す。
 
-    try:
-        response = _get_dynamodb_client().get_item(
-            TableName=table_name, Key={"pk": {"S": message_key}}, ConsistentRead=True
-        )
-    except (ClientError, BotoCoreError) as e:
-        raise RetryKeyError(f"Failed to read from DynamoDB ({_aws_error_name(e)})") from e
-    item = response.get("Item")
-    return item is not None and int(item["expires_at"]["N"]) > int(time.time())
+    DynamoDB の TTL による削除は遅れることがあるので、期限切れは expires_at で判定する。
+    """
+    now = int(time.time())
 
-
-def _record_slack_message_posted(table_name: str, message_key: str) -> None:
     from botocore.exceptions import BotoCoreError, ClientError
 
     try:
         _get_dynamodb_client().put_item(
             TableName=table_name,
             Item={
+                "pk": {"S": key},
+                "expires_at": {"N": str(now + ttl_seconds)},
+                **{name: {"S": value} for name, value in attributes.items()},
+            },
+            ConditionExpression="attribute_not_exists(pk) OR expires_at <= :now",
+            ExpressionAttributeValues={":now": {"N": str(now)}},
+            ReturnValuesOnConditionCheckFailure="ALL_OLD",
+        )
+    except ClientError as e:
+        code = _aws_error_name(e)
+        if code != "ConditionalCheckFailedException":
+            # つなげると、トレースに送られるスタックトレースに、アカウント ID を含む ARN が入る
+            raise RetryKeyError(f"Failed to write to DynamoDB ({code})") from None
+        item = e.response.get("Item", {})
+        return {name: value["S"] for name, value in item.items() if "S" in value}
+    except BotoCoreError as e:
+        raise RetryKeyError(f"Failed to write to DynamoDB ({_aws_error_name(e)})") from e
+    return None
+
+
+@_tracer.start_as_current_span("get_retry_key")
+def get_retry_key(table_name: str, batch_key: str) -> str:
+    """Return the retry key for the batch, creating one if none is valid.
+
+    すでにあれば（再送や、別の実行環境での同時の処理）、その再送キーを返す。
+    """
+    retry_key = str(uuid.uuid4())
+    existing = _put_unless_valid(
+        table_name, batch_key, {"retry_key": retry_key}, RETRY_KEY_TTL_SECONDS
+    )
+    trace.get_current_span().set_attribute("line.retry_key_reused", existing is not None)
+    if existing is None:
+        return retry_key
+    if not existing.get("retry_key"):
+        raise RetryKeyError("Retry key not found in DynamoDB item")
+    logger.info("Reusing retry key for a resent batch")
+    return existing["retry_key"]
+
+
+def _finish_slack_message(table_name: str, message_key: str, posted: bool) -> None:
+    """Replace the "posting" record with the result of posting.
+
+    失敗したときは期限切れにして、すぐに再送できるようにする。
+    """
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    expires_at = int(time.time()) + RETRY_KEY_TTL_SECONDS if posted else 0
+    try:
+        _get_dynamodb_client().put_item(
+            TableName=table_name,
+            Item={
                 "pk": {"S": message_key},
-                "expires_at": {"N": str(int(time.time()) + RETRY_KEY_TTL_SECONDS)},
+                "expires_at": {"N": str(expires_at)},
+                "status": {"S": "posted" if posted else "failed"},
             },
         )
     except (ClientError, BotoCoreError) as e:
-        # 投稿は済んでいる。失敗として返すと再送されて二重に届くので、エラーにしない
-        logger.error("Failed to record a posted Slack message (%s)", _aws_error_name(e))
+        # 投稿は済んでいることがある。失敗として返すと再送されて二重に届くので、エラーにしない
+        logger.error("Failed to record the result of a Slack message (%s)", _aws_error_name(e))
 
 
 def deliver_slack_messages(
@@ -670,8 +679,9 @@ def deliver_slack_messages(
 ) -> LambdaResponse:
     """Post each message to a Slack channel.
 
-    Slack には LINE の再送キーにあたる公開の仕組みがない。投稿の前に記録すると、結果が
-    分からないまま失敗したメッセージが再送でも届かないので、投稿に成功したあとに記録する。
+    Slack には LINE の再送キーにあたる公開の仕組みがない。投稿の前に「投稿済み」と記録すると、
+    結果が分からないまま失敗したメッセージが再送でも届かないので、投稿の前は短い期限の
+    「投稿中」だけを記録し、成功したあとに「投稿済み」に書き換える。
     """
     if dry_run:
         trace.get_current_span().set_attribute("notify.dry_run", True)
@@ -682,7 +692,11 @@ def deliver_slack_messages(
 
     texts = [escape_slack_text(message) for message in messages]
     if any(len(text) > SLACK_MAX_TEXT_LENGTH for text in texts):
-        error = f"Message is too long for Slack (max {SLACK_MAX_TEXT_LENGTH} characters)"
+        error = (
+            f"Message is too long for Slack (max {SLACK_MAX_TEXT_LENGTH} characters "
+            "after escaping &, < and >)"
+        )
+        logger.warning("%s", error)
         return {"statusCode": 400, "body": json.dumps({"error": error})}
 
     if dry_run:
@@ -699,18 +713,25 @@ def deliver_slack_messages(
         message_key = _batch_key(f"slack:{channel}", messages, i)
         if table_name:
             try:
-                if _is_slack_message_posted(table_name, message_key):
-                    logger.info("Message %d/%d was already posted, skipping", i, len(texts))
-                    continue
+                existing = _put_unless_valid(
+                    table_name, message_key, {"status": "posting"}, SLACK_POSTING_TTL_SECONDS
+                )
             except RetryKeyError as e:
                 logger.error("Message %d: %s", i, e)
                 return {"statusCode": 500, "body": json.dumps({"error": str(e)})}
+            if existing and existing.get("status") == "posted":
+                logger.info("Message %d/%d was already posted, skipping", i, len(texts))
+                continue
+            if existing:
+                error = "The same message is being posted by another request"
+                logger.warning("Message %d/%d: %s", i, len(texts), error)
+                return {"statusCode": 503, "body": json.dumps({"error": error})}
         result = post_slack_message(text, bot_token, channel)
+        if table_name:
+            _finish_slack_message(table_name, message_key, posted=result["statusCode"] == 200)
         if result["statusCode"] != 200:
             logger.error("Message %d/%d failed: %s", i, len(texts), result)
             return result
-        if table_name:
-            _record_slack_message_posted(table_name, message_key)
 
     return {
         "statusCode": 200,
