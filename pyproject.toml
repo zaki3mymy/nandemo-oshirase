@@ -21,8 +21,8 @@ default-groups = ["dev", "cli"]
 required-version = ">=0.13,<0.14"
 
 [tool.pytest.ini_options]
-testpaths = ["tests/unit", "tests/github_scripts"]
-pythonpath = ["src", ".github/scripts"]
+testpaths = ["tests/unit"]
+pythonpath = ["src"]
 addopts = "--cov=nandemo_oshirase --cov=nandemo_oshirase_quota --cov=oshirase_cli --cov-report=term-missing --cov-fail-under=100"
 
 [tool.coverage.run]
@@ -49,9 +49,6 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W"]
-
-[tool.ty.environment]
-extra-paths = [".github/scripts"]
 
 [build-system]
 requires = ["setuptools>=64", "setuptools-scm>=8"]

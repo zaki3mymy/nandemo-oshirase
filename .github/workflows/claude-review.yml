@@ -24,3 +24,23 @@ jobs:
     uses: zaki3mymy/actions/.github/workflows/claude-review.yml@main
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+  # レビューが終わったら、PR を自動でマージしてよいかを判定してコメントする（マージはしない）。
+  # レビューが動かなかったとき（「@claude review」以外のコメントなど）は、判定も動かない
+  auto-merge-check:
+    name: Auto-merge check
+    needs: review
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write # 判定をコメントするため
+    steps:
+      - uses: zaki3mymy/actions/auto-merge-check@main
+        with:
+          pull-number: ${{ github.event.pull_request.number || github.event.issue.number }}
+          allowed-paths: |
+            src/
+            scripts/
+            tests/
+            docs/
+            README.md
+            openapi.yaml
