@@ -96,7 +96,9 @@ def _messages(schedule: dict) -> list[str]:
 
 
 def test_add_weekly_then_show_and_list(oshirase, scheduler, name):
-    res = oshirase("add", name, "--weekly", "mon,thu", "--at", "21:00", "-m", "薬を飲む")
+    res = oshirase(
+        "schedule", "add", name, "--weekly", "mon,thu", "--at", "21:00", "-m", "薬を飲む"
+    )
     assert res.returncode == 0, res.stderr
     assert "追加しました" in res.stdout
 
@@ -106,31 +108,33 @@ def test_add_weekly_then_show_and_list(oshirase, scheduler, name):
     assert schedule["State"] == "ENABLED"
     assert _messages(schedule) == ["薬を飲む"]
 
-    show = oshirase("show", name)
+    show = oshirase("schedule", "show", name)
     assert show.returncode == 0, show.stderr
     assert name in show.stdout
     assert "薬を飲む" in show.stdout
     assert "cron(0 21 ? * MON,THU *)" in show.stdout
 
-    listed = oshirase("list")
+    listed = oshirase("schedule", "list")
     assert listed.returncode == 0, listed.stderr
     assert name in listed.stdout
 
 
 def test_add_daily(oshirase, scheduler, name):
-    res = oshirase("add", name, "--daily", "--at", "07:30", "-m", "朝")
+    res = oshirase("schedule", "add", name, "--daily", "--at", "07:30", "-m", "朝")
     assert res.returncode == 0, res.stderr
     assert _get(scheduler, name)["ScheduleExpression"] == "cron(30 7 * * ? *)"
 
 
 def test_add_nth_weekly(oshirase, scheduler, name):
-    res = oshirase("add", name, "--weekly", "sat", "--nth", "2", "--at", "09:00", "-m", "ゴミ")
+    res = oshirase(
+        "schedule", "add", name, "--weekly", "sat", "--nth", "2", "--at", "09:00", "-m", "ゴミ"
+    )
     assert res.returncode == 0, res.stderr
     assert _get(scheduler, name)["ScheduleExpression"] == "cron(0 9 ? * 7#2 *)"
 
 
 def test_add_cron(oshirase, scheduler, name):
-    res = oshirase("add", name, "--cron", "0 8 1 * ? *", "-m", "月初", "-m", "家賃")
+    res = oshirase("schedule", "add", name, "--cron", "0 8 1 * ? *", "-m", "月初", "-m", "家賃")
     assert res.returncode == 0, res.stderr
     schedule = _get(scheduler, name)
     assert schedule["ScheduleExpression"] == "cron(0 8 1 * ? *)"
@@ -138,9 +142,9 @@ def test_add_cron(oshirase, scheduler, name):
 
 
 def test_update_at_changes_only_time(oshirase, scheduler, name):
-    oshirase("add", name, "--weekly", "mon", "--at", "21:00", "-m", "元")
+    oshirase("schedule", "add", name, "--weekly", "mon", "--at", "21:00", "-m", "元")
 
-    res = oshirase("update", name, "--at", "22:15")
+    res = oshirase("schedule", "update", name, "--at", "22:15")
 
     assert res.returncode == 0, res.stderr
     schedule = _get(scheduler, name)
@@ -150,9 +154,9 @@ def test_update_at_changes_only_time(oshirase, scheduler, name):
 
 
 def test_update_message_changes_only_message(oshirase, scheduler, name):
-    oshirase("add", name, "--daily", "--at", "08:00", "-m", "元")
+    oshirase("schedule", "add", name, "--daily", "--at", "08:00", "-m", "元")
 
-    res = oshirase("update", name, "-m", "新")
+    res = oshirase("schedule", "update", name, "-m", "新")
 
     assert res.returncode == 0, res.stderr
     schedule = _get(scheduler, name)
@@ -161,9 +165,9 @@ def test_update_message_changes_only_message(oshirase, scheduler, name):
 
 
 def test_update_weekly_keeps_message(oshirase, scheduler, name):
-    oshirase("add", name, "--daily", "--at", "08:00", "-m", "元")
+    oshirase("schedule", "add", name, "--daily", "--at", "08:00", "-m", "元")
 
-    res = oshirase("update", name, "--weekly", "fri", "--at", "08:00")
+    res = oshirase("schedule", "update", name, "--weekly", "fri", "--at", "08:00")
 
     assert res.returncode == 0, res.stderr
     schedule = _get(scheduler, name)
@@ -172,47 +176,91 @@ def test_update_weekly_keeps_message(oshirase, scheduler, name):
 
 
 def test_disable_then_enable(oshirase, scheduler, name):
-    oshirase("add", name, "--daily", "--at", "08:00", "-m", "x")
+    oshirase("schedule", "add", name, "--daily", "--at", "08:00", "-m", "x")
 
-    assert oshirase("disable", name).returncode == 0
+    assert oshirase("schedule", "disable", name).returncode == 0
     assert _get(scheduler, name)["State"] == "DISABLED"
-    assert "停止中" in oshirase("show", name).stdout
+    assert "停止中" in oshirase("schedule", "show", name).stdout
 
-    assert oshirase("enable", name).returncode == 0
+    assert oshirase("schedule", "enable", name).returncode == 0
     assert _get(scheduler, name)["State"] == "ENABLED"
 
 
 def test_delete_removes_from_list(oshirase, name):
-    oshirase("add", name, "--daily", "--at", "08:00", "-m", "x")
+    oshirase("schedule", "add", name, "--daily", "--at", "08:00", "-m", "x")
 
-    res = oshirase("delete", name)
+    res = oshirase("schedule", "delete", name)
 
     assert res.returncode == 0, res.stderr
-    assert name not in oshirase("list").stdout
+    assert name not in oshirase("schedule", "list").stdout
 
 
 @pytest.mark.parametrize("command", ["show", "enable", "disable", "delete"])
 def test_unknown_name_fails(oshirase, command):
-    res = oshirase(command, "does-not-exist")
+    res = oshirase("schedule", command, "does-not-exist")
 
     assert res.returncode == 1
     assert "見つかりません" in res.stderr
 
 
 def test_add_duplicate_fails(oshirase, name):
-    assert oshirase("add", name, "--daily", "--at", "08:00", "-m", "x").returncode == 0
+    assert oshirase("schedule", "add", name, "--daily", "--at", "08:00", "-m", "x").returncode == 0
 
-    res = oshirase("add", name, "--daily", "--at", "09:00", "-m", "y")
+    res = oshirase("schedule", "add", name, "--daily", "--at", "09:00", "-m", "y")
 
     assert res.returncode == 1
     assert "既に存在します" in res.stderr
 
 
 def test_invalid_time_fails(oshirase, scheduler, name):
-    res = oshirase("add", name, "--daily", "--at", "25:00", "-m", "x")
+    res = oshirase("schedule", "add", name, "--daily", "--at", "25:00", "-m", "x")
 
     assert res.returncode == 2
     assert "時刻が範囲外です" in res.stderr
     assert name not in {
         s["Name"] for s in scheduler.list_schedules(GroupName=GROUP_NAME)["Schedules"]
     }
+
+
+def test_destination_lifecycle(oshirase, name):
+    added = oshirase("dest", "add", name, "--slack", "C0123456789")
+    assert added.returncode == 0, added.stderr
+    assert f"{name}  [Slack]  C0123456789" in oshirase("dest", "list").stdout
+
+    updated = oshirase("dest", "update", name, "--slack", "C9876543210")
+    assert updated.returncode == 0, updated.stderr
+    assert f"{name}  [Slack]  C9876543210" in oshirase("dest", "list").stdout
+
+    deleted = oshirase("dest", "delete", name)
+    assert deleted.returncode == 0, deleted.stderr
+    assert name not in oshirase("dest", "list").stdout
+
+
+def test_add_duplicate_destination_keeps_original(oshirase, name):
+    oshirase("dest", "add", name, "--slack", "C1")
+
+    res = oshirase("dest", "add", name, "--slack", "C2")
+
+    assert res.returncode == 1
+    assert "既に存在します" in res.stderr
+    assert f"{name}  [Slack]  C1\n" in oshirase("dest", "list").stdout
+
+
+@pytest.mark.parametrize("args", [["update", "unknown", "--slack", "C1"], ["delete", "unknown"]])
+def test_unknown_destination_fails(oshirase, args):
+    res = oshirase("dest", *args)
+
+    assert res.returncode == 1
+    assert "見つかりません" in res.stderr
+
+
+def test_destination_used_by_schedule_is_not_deleted(oshirase, name):
+    oshirase("dest", "add", name, "--slack", "C1")
+    schedule = ["schedule", "add", name, "--daily", "--at", "08:00", "-m", "x", "--to", name]
+    assert oshirase(*schedule).returncode == 0
+
+    res = oshirase("dest", "delete", name)
+
+    assert res.returncode == 1
+    assert "削除できません" in res.stderr
+    assert name in oshirase("dest", "list").stdout

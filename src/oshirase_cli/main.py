@@ -25,6 +25,8 @@ DESTINATION_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 
 # 宛先の service ごとの、送り先の ID を入れるキー。Lambda 側（resolve_target）と一致させること
 DESTINATION_ID_KEYS = {"slack": "channel", "line": "to"}
+# Lambda 側（CREDENTIALS_CACHE_TTL_SECONDS）と一致させること
+DESTINATION_CACHE_MINUTES = 15
 
 _NAME_PATTERN = re.compile(r"^[0-9a-zA-Z_.-]{1,64}$")
 _DESTINATION_ID_PATTERNS = {
@@ -32,8 +34,7 @@ _DESTINATION_ID_PATTERNS = {
     "line": re.compile(r"[UCR][0-9a-f]{32}"),
 }
 _SERVICE_LABELS = {"slack": "Slack", "line": "LINE"}
-# Lambda は SSM の値を15分間キャッシュする
-_CACHE_NOTE = "（反映まで最長15分かかります）"
+_CACHE_NOTE = f"（反映まで最長{DESTINATION_CACHE_MINUTES}分かかります）"
 
 
 class CliError(Exception):

@@ -42,7 +42,7 @@ aws ssm put-parameter --type SecureString --name /app/nandemo-oshirase/prod/line
 aws ssm put-parameter --type SecureString --name /app/nandemo-oshirase/prod/line-user-id --value '...'
 ```
 
-- パス（`/app/nandemo-oshirase/<env>`）は、Terraform の変数 `line_parameter_prefix` で変更できます。
+- パス（`/app/nandemo-oshirase/<env>`）は、Terraform の変数 `line_parameter_prefix` で変更できます。変更するときは、`oshirase` CLI の `Config.destination_path`（`src/oshirase_cli/main.py`）も同じパスに変えてください。変えないと、CLI で登録した宛先を Lambda が見つけられません。
 - Lambda は読み込んだ値を15分間キャッシュします。値を更新した場合、デプロイし直さなくても最長15分で反映されます。
 - ローカル実行（podman-compose）では、`.env.local` の `LINE_CHANNEL_TOKEN` と `LINE_USER_ID` が直接使われます（SSM は参照しません）。
 
@@ -68,7 +68,7 @@ aws ssm put-parameter --type SecureString --name /app/nandemo-oshirase/prod/slac
 | Slack のチャンネル | `{"service": "slack", "channel": "C0123456789"}` | チャンネルの詳細の一番下 |
 | LINE のユーザーまたはグループ | `{"service": "line", "to": "C..."}` | Webhook を受け取った Lambda のログ |
 
-- 足した宛先は、デプロイしなくてもすぐに使えます。変更や削除は、最長15分で反映されます。
+- 追加・変更・削除が反映されるまでの時間は、[使い方](usage.md#宛先の管理)を見てください。
 - 登録したら、`POST /notify/<宛先名>` で実際に1件送って確認してください。dry run では、送り先が正しいかは確認できません。
 
 ## 本番環境のOTelテレメトリ

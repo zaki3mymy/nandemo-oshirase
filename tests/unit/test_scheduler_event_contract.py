@@ -131,13 +131,18 @@ def test_destination_saved_by_cli_is_read_by_lambda(destination, expected):
         assert lambda_function.resolve_target("rss") == expected
 
 
-def test_destination_path_matches_terraform():
+@pytest.mark.parametrize("env", ["dev", "prod"])
+def test_destination_path_matches_terraform(env):
     tf = Path(__file__).parents[2] / "tf"
     module = (tf / "modules/notify/main.tf").read_text()
-    variables = (tf / "envs/dev/variables.tf").read_text()
+    variables = (tf / f"envs/{env}/variables.tf").read_text()
     suffix = re.search(r'destination_parameter_prefix\s*=\s*"\$\{[^}]+\}(.*?)"', module)
     prefix = re.search(r'"(/app/.*?)"', variables)
-    config = cli.Config("dev", "nandemo-oshirase", "ap-northeast-1", "Asia/Tokyo")
+    config = cli.Config(env, "nandemo-oshirase", "ap-northeast-1", "Asia/Tokyo")
 
     assert suffix and prefix
     assert config.destination_path == prefix[1] + suffix[1]
+
+
+def test_destination_cache_minutes_match():
+    assert cli.DESTINATION_CACHE_MINUTES * 60 == lambda_function.CREDENTIALS_CACHE_TTL_SECONDS
