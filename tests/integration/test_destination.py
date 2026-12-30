@@ -16,7 +16,7 @@ import pytest
 
 LAMBDA_URL = "http://localhost:9000/2015-03-31/functions/function/invocations"
 JAEGER_URL = "http://localhost:16686"
-STUB_LOGS_URL = "http://localhost:3001/mockoon-admin/logs"
+STUB_LOGS_URL = "http://localhost:3001/mockoon-admin/logs?limit=100"
 
 
 def _invoke(destination: str, message: str, trace_id: str | None = None, **body: bool) -> dict:
