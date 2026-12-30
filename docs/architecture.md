@@ -1,5 +1,41 @@
 # アーキテクチャ
 
+## 利用するサービス
+
+なんでもお知らせくんでお知らせを送るサービスと、お知らせの届く先（prod）です。
+
+```mermaid
+flowchart LR
+  annict[Annict] --> anime[anime-schedules]
+  notion[Notion] --> shopping[shopping-reminder]
+  gcal[Google カレンダー] --> schedule[notify-schedule]
+  feeds[各サイトのフィード] --> rss[rss-feed-notify]
+  cli[oshirase CLI] -->|登録| reminders[定時お知らせ<br>EventBridge Scheduler]
+
+  anime -->|POST /notify| oshirase[なんでもお知らせくん]
+  shopping -->|POST /notify| oshirase
+  schedule -->|POST /notify| oshirase
+  rss -->|POST /notify/rss| oshirase
+  reminders -->|invoke| oshirase
+
+  oshirase -->|既定の宛先| line[LINE]
+  oshirase -->|宛先 rss| slack[Slack]
+```
+
+| サービス | お知らせの内容 | 動く場所 | 送るとき（prod、日本時間） | dev |
+|---|---|---|---|---|
+| [anime-schedules](https://github.com/zaki3mymy/anime-schedules) | 今日放送するアニメ | AWS Lambda | 毎日 18:00 | なし |
+| [shopping-reminder](https://github.com/zaki3mymy/shopping-reminder) | 買い物リストの未チェックの項目 | AWS Lambda | 毎日 17:00 | 定時実行なし |
+| [notify-schedule](https://github.com/zaki3mymy/notify-schedule) | 明日の予定 | Google Cloud Run Jobs | 毎日 21:00 | 定時実行なし |
+| [rss-feed-notify](https://github.com/zaki3mymy/rss-feed-notify) | フィードの新着 | Cloudflare Workers | 毎時20分 | 毎時20分（dry run） |
+| [定時お知らせ](#定時お知らせ) | CLI で登録したメッセージ | EventBridge Scheduler | 登録した時刻 | 登録した時刻 |
+
+- どのサービスも、送る内容がないときは呼び出しません（定時お知らせを除く）。
+- 定時お知らせは、宛先を付けて登録すると、その宛先に届きます。
+- dev のサービスは、dev のなんでもお知らせくんを呼び出します。
+- 実際の呼び出しは、Grafana のダッシュボード「お知らせ監視」の「呼び出し元別 呼び出し回数」で確かめられます。サービスが `traceparent` を付けて呼び出すので、トレースから呼び出し元が分かります。図をトレースから自動で作らないのは、保存期間内に呼び出しがなかったサービスや、`traceparent` を付けないサービスが図から抜けるためです。
+- 利用するサービスを足したり、やめたりしたときは、この図と表も直します。
+
 ## システム構成
 
 ```mermaid
