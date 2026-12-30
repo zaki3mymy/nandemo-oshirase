@@ -240,7 +240,8 @@ def _post_slack_api(method: str, payload: dict[str, Any], bot_token: str) -> Lam
     try:
         data = json.loads(result["body"])
     except json.JSONDecodeError:
-        data = None
+        # dict 以外なら何でも「invalid response」になるので、値を変えても振る舞いは同じ
+        data = None  # pragma: no mutate
     if isinstance(data, dict) and data.get("ok") is True:
         return result
     reason = data.get("error") if isinstance(data, dict) else "invalid response"

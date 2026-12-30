@@ -8,9 +8,9 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-import boto3
 import pytest
 from botocore.exceptions import ClientError
+from conftest import aws_client
 from moto import mock_aws
 
 from nandemo_oshirase import lambda_function
@@ -40,12 +40,7 @@ def ssm() -> Iterator[Any]:
     """moto の SSM に、認証情報と宛先（family は LINE、rss は Slack）を置く。"""
     lambda_function.clear_credentials_cache()
     with mock_aws():
-        client = boto3.client(
-            "ssm",
-            region_name="ap-northeast-1",
-            aws_access_key_id="testing",
-            aws_secret_access_key="testing",
-        )
+        client = aws_client("ssm")
         for name, value in {
             "line-channel-token": "line-token",
             "line-user-id": "default-user",
@@ -132,7 +127,10 @@ class TestNotify:
     @pytest.mark.parametrize("name", ["", "../line-user-id", "a/b", "RSS", "-a", "a" * 33, "rss\n"])
     def test_invalid_name_is_404_without_reading_ssm(self, line, slack, name):
         with patch.object(lambda_function, "_read_ssm_parameters") as read:
-            assert _notify(f"/notify/{name}")["statusCode"] == 404
+            assert _notify(f"/notify/{name}") == {
+                "statusCode": 404,
+                "body": json.dumps({"error": "Unknown destination: invalid name"}),
+            }
 
         read.assert_not_called()
         line.assert_not_called()
@@ -172,7 +170,18 @@ class TestNotify:
 
     def test_without_prefix_is_500(self, ssm):
         with patch.dict(os.environ, {"DESTINATION_PARAM_PREFIX": ""}):
-            assert _notify("/notify/rss")["statusCode"] == 500
+            result = _notify("/notify/rss")
+
+        error = "DESTINATION_PARAM_PREFIX environment variable not set"
+        assert result == {"statusCode": 500, "body": json.dumps({"error": error})}
+
+    def test_destination_is_set_on_span(self, ssm, slack):
+        with patch.object(lambda_function, "trace") as trace:
+            _notify("/notify/rss")
+
+        trace.get_current_span.return_value.set_attribute.assert_any_call(
+            "notify.destination", "rss"
+        )
 
 
 class TestLocalDestinations:

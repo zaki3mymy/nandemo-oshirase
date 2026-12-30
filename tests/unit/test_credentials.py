@@ -3,10 +3,10 @@ from collections.abc import Iterator
 from typing import Any
 from unittest.mock import patch
 
-import boto3
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError
 from botocore.stub import Stubber
+from conftest import aws_client
 
 from nandemo_oshirase import lambda_function
 from nandemo_oshirase.lambda_function import (
@@ -27,12 +27,7 @@ def _param(name: str, value: str) -> dict[str, Any]:
 
 @pytest.fixture
 def ssm() -> Iterator[Stubber]:
-    client = boto3.client(
-        "ssm",
-        region_name="ap-northeast-1",
-        aws_access_key_id="testing",
-        aws_secret_access_key="testing",
-    )
+    client = aws_client("ssm")
     lambda_function.clear_credentials_cache()
     with patch.object(lambda_function, "_get_ssm_client", return_value=client):
         with Stubber(client) as stubber:

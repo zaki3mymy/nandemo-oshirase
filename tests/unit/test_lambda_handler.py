@@ -1,13 +1,13 @@
 import json
 import logging
 import os
-from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
 import pytest
 from opentelemetry.logs import NoOpLoggerProvider
 from opentelemetry.sdk.logs import LoggerProvider
 
+from nandemo_oshirase import lambda_function
 from nandemo_oshirase.lambda_function import (
     LOG_FLUSH_TIMEOUT_MILLIS,
     LambdaEvent,
@@ -153,34 +153,21 @@ class TestLambdaHandlerInvalidRequest:
         ):
             result = lambda_handler(event, None)
 
-            assert result["statusCode"] == 400
-            assert json.loads(result["body"]).keys() == {"error"}
+            error = "Invalid JSON: Expecting value: line 1 column 1 (char 0)"
+            assert result == {"statusCode": 400, "body": json.dumps({"error": error})}
 
 
-class TestLambdaHandlerDocs:
-    docs_html = Path(__file__).parent.parent.parent / "src" / "nandemo_oshirase" / "docs.html"
+def test_docs_returns_built_html(tmp_path, monkeypatch):
+    # ビルドした src の docs.html を書き換えないよう、別のディレクトリのものを読ませる
+    html = "<!DOCTYPE html><html><body>openapi</body></html>"
+    (tmp_path / "docs.html").write_text(html)
+    monkeypatch.setattr(lambda_function, "__file__", str(tmp_path / "lambda_function.py"))
 
-    def setup_method(self):
-        self.docs_html.write_text("<!DOCTYPE html><html><body>openapi</body></html>")
-
-    def teardown_method(self):
-        self.docs_html.unlink(missing_ok=True)
-
-    def test_docs_returns_200(self):
-        event: LambdaEvent = {"httpMethod": "GET", "path": "/docs"}
-        result = lambda_handler(event, None)
-        assert result["statusCode"] == 200
-
-    def test_docs_content_type_html(self):
-        event: LambdaEvent = {"httpMethod": "GET", "path": "/docs"}
-        result = lambda_handler(event, None)
-        assert result["headers"]["Content-Type"] == "text/html"
-
-    def test_docs_body_contains_openapi(self):
-        event: LambdaEvent = {"httpMethod": "GET", "path": "/docs"}
-        result = lambda_handler(event, None)
-        body = result["body"].lower()
-        assert "swagger" in body or "openapi" in body
+    assert lambda_handler({"httpMethod": "GET", "path": "/docs"}, None) == {
+        "statusCode": 200,
+        "headers": {"Content-Type": "text/html"},
+        "body": html,
+    }
 
 
 class TestLambdaHandlerWebhook:
@@ -192,8 +179,11 @@ class TestLambdaHandlerWebhook:
                 {"events": [{"source": {"type": "group", "groupId": "C123", "userId": "U456"}}]}
             ),
         }
-        result = lambda_handler(event, None)
-        assert result["statusCode"] == 200
+        with patch("nandemo_oshirase.lambda_function.handle_webhook") as mock_webhook:
+            result = lambda_handler(event, None)
+
+        mock_webhook.assert_called_once_with(event)
+        assert result is mock_webhook.return_value
 
 
 class TestRouteMethodAndPath:

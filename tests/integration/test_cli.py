@@ -1,4 +1,7 @@
-"""Integration tests running the ``oshirase`` CLI as a subprocess against a moto server.
+"""Integration tests running the ``oshirase`` CLI against a moto server.
+
+毎回プロセスを起動すると遅いので、コマンドの関数（main）を直接呼ぶ。
+インストールされるコマンドとして動くことは、test_installed_command だけで確かめる。
 
 compose のスタックは不要。`send`（Lambda invoke）は moto では Docker が必要なため対象外。
 IAM の信頼ポリシーや PassRole は moto が再現しないため、ここでは検証しない。
@@ -8,10 +11,21 @@ import json
 import os
 import subprocess
 import uuid
+from typing import NamedTuple
+from unittest.mock import patch
 
 import boto3
 import pytest
 from moto.server import ThreadedMotoServer
+
+from oshirase_cli.main import build_parser, create_services, main
+
+
+class Result(NamedTuple):
+    returncode: int
+    stdout: str
+    stderr: str
+
 
 REGION = "ap-northeast-1"
 GROUP_NAME = "dev-nandemo-oshirase-reminders"
@@ -67,16 +81,17 @@ def scheduler(moto_endpoint):
     return client
 
 
+@pytest.fixture(scope="module")
+def services(scheduler, aws_env):
+    with patch.dict(os.environ, aws_env, clear=True):
+        return create_services(build_parser().parse_args(["--env", "dev", "schedule", "list"]))
+
+
 @pytest.fixture
-def oshirase(scheduler, aws_env):
-    def run(*args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            ["uv", "run", "oshirase", "--env", "dev", *args],
-            env=aws_env,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
+def oshirase(services, capsys):
+    def run(*args: str) -> Result:
+        code = main(["--env", "dev", *args], services)
+        return Result(code, *capsys.readouterr())
 
     return run
 
@@ -93,6 +108,21 @@ def _get(scheduler, name: str) -> dict:
 
 def _messages(schedule: dict) -> list[str]:
     return json.loads(schedule["Target"]["Input"])["messages"]
+
+
+def test_installed_command(scheduler, aws_env, name):
+    def run(*args: str) -> subprocess.CompletedProcess[str]:
+        command = ["uv", "run", "oshirase", "--env", "dev", *args]
+        return subprocess.run(command, env=aws_env, capture_output=True, text=True, timeout=60)
+
+    added = run("schedule", "add", name, "--daily", "--at", "07:30", "-m", "朝")
+    assert added.returncode == 0, added.stderr
+    assert "追加しました" in added.stdout
+    assert _messages(_get(scheduler, name)) == ["朝"]
+
+    missing = run("schedule", "show", "does-not-exist")
+    assert missing.returncode == 1
+    assert "見つかりません" in missing.stderr
 
 
 def test_add_weekly_then_show_and_list(oshirase, scheduler, name):
