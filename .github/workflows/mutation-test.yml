@@ -36,7 +36,7 @@ jobs:
         run: uv sync --dev
 
       - name: Run mutmut
-        run: uv run mutmut run
+        run: make mutation-test
 
       - name: Build report
         id: report

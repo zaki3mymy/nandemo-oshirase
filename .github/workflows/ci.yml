@@ -50,7 +50,7 @@ jobs:
               src/* | tests/* | tf/* | scripts/* | .github/workflows/* | .github/scripts/* | \
               openapi.yaml | Containerfile | podman-compose.yml | config/* | .env.example | \
               pyproject.toml | uv.lock | \
-              .pre-commit-config.yaml | .python-version | flake.nix | flake.lock)
+              .pre-commit-config.yaml | Makefile | .python-version | flake.nix | flake.lock)
                 echo "matched: $f"
                 code=true
                 ;;
@@ -58,7 +58,7 @@ jobs:
             # 検査の決まり（フックとその設定）やツール・依存のバージョンが変わったら、
             # 変わっていないファイルも結果が変わりうるので、すべてのファイルを検査する
             case "$f" in
-              .pre-commit-config.yaml | flake.nix | flake.lock | \
+              .pre-commit-config.yaml | Makefile | flake.nix | flake.lock | \
               pyproject.toml | uv.lock | .python-version | tf/*.terraform.lock.hcl)
                 all_files=true
                 ;;
@@ -130,11 +130,6 @@ jobs:
         with:
           path: ~/.terraform.d/plugin-cache
           key: terraform-providers-${{ runner.os }}-${{ hashFiles('tf/envs/*/.terraform.lock.hcl') }}
-
-      - name: Terraform init (for validate)
-        run: |
-          terraform -chdir=tf/envs/prod init -backend=false
-          terraform -chdir=tf/envs/dev init -backend=false
 
       # pre-commit/action は内部で Node.js 20 向けの actions/cache を使うため、直接実行する。
       # terraform は flake に入れていないので、上の setup-terraform で入れたものを使う。

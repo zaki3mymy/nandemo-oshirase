@@ -9,6 +9,7 @@ PR のタイトルの付け方とリリースの流れは [release.md](release.m
 | ツール | 用途 |
 | --- | --- |
 | uv | Python と依存関係の管理 |
+| gnumake | 開発で使うコマンド（[Makefile](../Makefile) のターゲット） |
 | pre-commit | コミット前のチェック。開発環境に入ると、フックが自動で入る（flake.nix の `shellHook`） |
 | nodejs | `scripts/build-docs.sh` の `npx`（API のドキュメントのビルド） |
 
@@ -36,10 +37,12 @@ direnv allow   # または nix develop
 uv sync --dev
 
 # テスト実行
-uv run pytest
+make test
 ```
 
-pre-commit のフックは、開発環境に入ったとき（`direnv allow` のあと、または `nix develop`）に自動で入ります。
+テストや lint などのコマンドは、[Makefile](../Makefile) のターゲットにまとめています。`make` だけを実行すると、一覧が出ます。
+
+pre-commit のフックは、開発環境に入ったとき（`direnv allow` のあと、または `nix develop`）に自動で入ります。フックも make のターゲットを呼びます。すべてのファイルを検査するときは `make pre-commit` を実行します。
 
 ## ローカル環境変数の設定
 
@@ -106,7 +109,7 @@ lambdaコンテナは `AWS_LAMBDA_EXEC_WRAPPER` により `opentelemetry-instrum
 
 ## 結合テスト
 
-`tests/integration/` には、手動計装したトレース・メトリクスと、ログが実際にJaeger・Prometheus・Lokiまで届いていることを確認する結合テストがあります。`uv run pytest` の対象には含まれず、`podman-compose up -d` でスタック一式を起動した状態で明示的に実行します。
+`tests/integration/` には、手動計装したトレース・メトリクスと、ログが実際にJaeger・Prometheus・Lokiまで届いていることを確認する結合テストがあります。`make test` の対象には含まれず、`podman-compose up -d` でスタック一式を起動した状態で明示的に実行します。
 
 ```bash
 podman-compose up -d
@@ -122,7 +125,7 @@ uv run pytest tests/integration/
 [mutmut](https://github.com/boxed/mutmut) で単体テストの検証の強さを確認できます。ソースを少し書き換えたもの（ミュータント）ごとに `tests/unit/` を流し、テストが落ちなかったもの（survived）が「実行はしているが結果を検証できていない」箇所です。設定は `pyproject.toml` の `[tool.mutmut]` にあります。
 
 ```bash
-uv run mutmut run              # 実行（作業用に mutants/ が作られる）
+make mutation-test             # 実行（作業用に mutants/ が作られる）
 uv run mutmut results          # survived の一覧
 uv run mutmut show <名前>       # ミュータントの差分を表示
 uv run mutmut browse           # TUI で確認
@@ -147,7 +150,7 @@ mutmut は、デコレータの付いた関数（`@_tracer.start_as_current_span
 - 高・中が 0 件になったら、その issue にコメントしてクローズします。その後また見つかったら、新しい issue を作ります。
 - PR をマージした直後に確認したいときは、Actions の画面から手動で実行できます（`workflow_dispatch`）。
 
-ローカルでレポートを作るには、`uv run mutmut run` のあとに `uv run python scripts/mutation_report.py --out report.md` を実行します。
+ローカルでレポートを作るには、`make mutation-test` のあとに `uv run python scripts/mutation_report.py --out report.md` を実行します。
 
 ### issue の候補の直し方
 

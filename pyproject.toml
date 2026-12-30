@@ -49,6 +49,10 @@ do_not_mutate_patterns = ['logger\.']
 target-version = "py314"
 line-length = 100
 
+[tool.ruff.format]
+# パスを渡さないと、Markdown の中の Python のコードも整形するので外す（フックは .py を変えたときだけ動く）
+exclude = ["*.md"]
+
 [tool.ruff.lint]
 select = ["E", "F", "I", "W"]
 
