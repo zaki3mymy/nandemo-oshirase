@@ -1,14 +1,16 @@
 import json
 import os
 from http.client import IncompleteRead, RemoteDisconnected
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 
+from nandemo_oshirase import lambda_function
 from nandemo_oshirase.lambda_function import (
     API_TIMEOUT_SECONDS,
     LineMessage,
     push_messages,
+    validate_push_messages,
 )
 
 
@@ -80,7 +82,7 @@ class TestPushMessages:
             call_args = mock_urlopen.call_args
             request = call_args[0][0]
             body = json.loads(request.data.decode("utf-8"))
-            assert len(body["messages"]) == 2
+            assert body["messages"] == messages
 
     def test_push_messages_api_error(self):
         messages: list[LineMessage] = [{"type": "text", "text": "Hello"}]
@@ -141,3 +143,32 @@ class TestPushMessages:
 
         assert result == {"statusCode": status, "body": json.dumps({"error": message})}
         assert mock_urlopen.call_args.kwargs["timeout"] == API_TIMEOUT_SECONDS
+
+    @pytest.mark.parametrize(
+        ("code", "status"),
+        [(199, "error"), (200, "success"), (299, "success"), (300, "error"), (500, "error")],
+    )
+    def test_counts_result(self, code, status):
+        result = {"statusCode": code, "body": "{}"}
+        with (
+            patch.object(lambda_function, "_post_line_api", return_value=result),
+            patch.object(lambda_function, "_notification_counter") as counter,
+        ):
+            push_messages([{"type": "text", "text": "Hello"}], "token", "user")
+
+        counter.add.assert_called_once_with(1, {"status": status})
+
+
+def test_batch_message_count_is_set_on_span():
+    messages: list[LineMessage] = [{"type": "text", "text": t} for t in ("a", "b")]
+    with (
+        patch.object(lambda_function, "_post_line_api", return_value={"statusCode": 200}),
+        patch.object(lambda_function, "trace") as trace,
+    ):
+        push_messages(messages, "token", "user")
+        validate_push_messages(messages, "token")
+
+    assert trace.get_current_span.return_value.set_attribute.mock_calls == [
+        call("line.batch_message_count", 2),
+        call("line.batch_message_count", 2),
+    ]

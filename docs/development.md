@@ -113,6 +113,11 @@ podman-compose up -d
 uv run pytest tests/integration/
 ```
 
+- スタックを呼び出す処理と、テレメトリが届くのを待つ処理は `tests/integration/stack.py` にまとめています。
+- テレメトリのテストは、ほかのテストや前の実行が送ったデータで成功しないように書きます。トレースとログは、呼び出しごとに新しい `trace_id` を渡して探します。
+- 利用数のメトリクス（`line_quota_*`）は値がいつも同じなので、前の実行の値と区別できません。スタックを起動し直さずに続けて実行すると、約5分以内は前の値で成功することがあります。
+- `test_cli.py` はスタックがなくても動きます（moto を使います）。
+
 ## ミューテーションテスト
 
 [mutmut](https://github.com/boxed/mutmut) で単体テストの検証の強さを確認できます。ソースを少し書き換えたもの（ミュータント）ごとに `tests/unit/` を流し、テストが落ちなかったもの（survived）が「実行はしているが結果を検証できていない」箇所です。設定は `pyproject.toml` の `[tool.mutmut]` にあります。
@@ -125,6 +130,8 @@ uv run mutmut browse           # TUI で確認
 ```
 
 mutmut は同じプロセスで pytest を何度も実行するため、hypothesis のプロファイル `mutmut`（`tests/unit/conftest.py`）を使い、カバレッジ計測も切っています。ログの文言はテストで固定しないので、`logger.` を含む行はミュータントを作りません。
+
+mutmut は、デコレータの付いた関数（`@_tracer.start_as_current_span(...)` を付けた `handle_notify`・`push_messages` など）と `@property` のミュータントを作りません。週次の issue にも出ないので、これらの関数を変えたときは、テストが結果を確かめているかを別に見てください。
 
 ### 週次の issue
 

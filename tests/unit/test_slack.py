@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 from collections.abc import Iterator
@@ -7,9 +8,9 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError
 
-import boto3
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError
+from conftest import aws_client
 from moto import mock_aws
 
 from nandemo_oshirase import lambda_function
@@ -38,12 +39,7 @@ def clock() -> Iterator[list[float]]:
 @pytest.fixture
 def table() -> Iterator[Any]:
     with mock_aws():
-        client = boto3.client(
-            "dynamodb",
-            region_name="ap-northeast-1",
-            aws_access_key_id="testing",
-            aws_secret_access_key="testing",
-        )
+        client = aws_client("dynamodb")
         client.create_table(
             TableName=TABLE,
             KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}],
@@ -173,8 +169,8 @@ class TestDeliver:
 
         result = deliver_slack_messages(messages, "token", "C1")
 
-        assert result["statusCode"] == 400
-        assert "too long" in result["body"]
+        error = "Message is too long for Slack (max 40000 characters after escaping &, < and >)"
+        assert result == {"statusCode": 400, "body": json.dumps({"error": error})}
         post.assert_not_called()
 
     def test_longest_message_is_posted(self, post):
@@ -182,12 +178,20 @@ class TestDeliver:
 
         assert deliver_slack_messages([text], "token", "C1")["statusCode"] == 200
 
+    def test_failed_message_number_is_logged(self, post, caplog):
+        post.side_effect = [OK, TIMEOUT]
+
+        assert deliver_slack_messages(["a", "b", "c"], "token", "C1") == TIMEOUT
+
+        [record] = [r for r in caplog.records if r.levelno == logging.ERROR]
+        assert record.args == (2, 3, TIMEOUT)
+
 
 class TestDryRun:
     def test_validates_token_without_posting(self, post, table):
         with (
             patch.object(lambda_function, "validate_slack_token", return_value=OK) as validate,
-            patch.object(lambda_function.trace, "get_current_span") as span,
+            patch.object(lambda_function, "trace") as trace,
         ):
             result = deliver_slack_messages(["a", "b"], "token", "C1", dry_run=True)
 
@@ -196,7 +200,9 @@ class TestDryRun:
             "body": json.dumps({"message": "Dry run: would send 2 message(s)"}),
         }
         validate.assert_called_once_with("token")
-        span.return_value.set_attribute.assert_called_once_with("notify.dry_run", True)
+        trace.get_current_span.return_value.set_attribute.assert_called_once_with(
+            "notify.dry_run", True
+        )
         post.assert_not_called()
         assert table.scan(TableName=TABLE)["Count"] == 0
 
@@ -237,6 +243,7 @@ class TestResend:
         # DynamoDB の TTL は、期限が5年より前の項目を消さない
         [item] = table.scan(TableName=TABLE)["Items"]
         assert item["expires_at"]["N"] == str(int(clock[0]))
+        assert item["status"]["S"] == "failed"
         post.return_value = OK
         assert deliver_slack_messages(["a"], "token", "C1")["statusCode"] == 200
 
@@ -244,6 +251,12 @@ class TestResend:
         deliver_slack_messages(["a", "a"], "token", "C1")
 
         assert _posted(post) == ["a", "a"]
+
+    def test_same_text_in_another_request_is_posted(self, table, clock, post):
+        deliver_slack_messages(["a"], "token", "C1")
+        deliver_slack_messages(["a", "b"], "token", "C1")
+
+        assert _posted(post) == ["a", "a", "b"]
 
     def test_same_request_to_another_channel_is_posted(self, table, clock, post):
         deliver_slack_messages(["a"], "token", "C1")
@@ -265,8 +278,8 @@ class TestResend:
         with patch.object(table, "put_item", side_effect=error):
             result = deliver_slack_messages(["a"], "token", "C1")
 
-        assert result["statusCode"] == 500
-        assert name in result["body"]
+        error_body = json.dumps({"error": f"Failed to write to DynamoDB ({name})"})
+        assert result == {"statusCode": 500, "body": error_body}
         post.assert_not_called()
 
     def test_same_request_while_posting_is_503_without_posting(self, table, clock, post):
@@ -280,7 +293,8 @@ class TestResend:
         first = deliver_slack_messages(["a"], "token", "C1")
 
         assert first["statusCode"] == 200
-        assert [r["statusCode"] for r in results] == [503]
+        error = "The same message is being posted by another request"
+        assert results == [{"statusCode": 503, "body": json.dumps({"error": error})}]
         assert _posted(post) == ["a"]
 
     def test_posted_after_interrupted_execution_expires(self, table, clock, post):

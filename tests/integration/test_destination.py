@@ -7,32 +7,18 @@ The destinations are defined by DESTINATIONS in podman-compose.yml.
 
 import json
 import secrets
-import time
-import urllib.error
-import urllib.request
 import uuid
 
 import pytest
-
-LAMBDA_URL = "http://localhost:9000/2015-03-31/functions/function/invocations"
-JAEGER_URL = "http://localhost:16686"
-STUB_LOGS_URL = "http://localhost:3001/mockoon-admin/logs?limit=100"
+from stack import STUB_LOGS_URL, get_json, invoke, notify, wait_for_spans
 
 
 def _invoke(destination: str, message: str, trace_id: str | None = None, **body: bool) -> dict:
-    traceparent = f"00-{trace_id or secrets.token_hex(16)}-00f067aa0ba902b7-01"
-    return _invoke_lambda(
-        {
-            "httpMethod": "POST",
-            "path": f"/notify/{destination}",
-            "headers": {"x-api-key": "test", "traceparent": traceparent},
-            "body": json.dumps({"message": message, **body}),
-        }
-    )
+    return notify({"message": message, **body}, f"/notify/{destination}", trace_id)
 
 
 def _invoke_scheduled(messages: list[str]) -> dict:
-    return _invoke_lambda(
+    return invoke(
         {
             "source": "nandemo-oshirase.scheduler",
             "messages": messages,
@@ -41,39 +27,15 @@ def _invoke_scheduled(messages: list[str]) -> dict:
     )
 
 
-def _invoke_lambda(event: dict) -> dict:
-    req = urllib.request.Request(
-        LAMBDA_URL, data=json.dumps(event).encode(), headers={"Content-Type": "application/json"}
-    )
-    with urllib.request.urlopen(req, timeout=10) as res:
-        return json.loads(res.read())
-
-
 def _slack_posts(marker: str) -> list[dict]:
     """Return the chat.postMessage payloads containing marker that the stub received, in order."""
-    req = urllib.request.Request(STUB_LOGS_URL, headers={"Authorization": "Bearer local"})
-    with urllib.request.urlopen(req, timeout=5) as res:
-        logs = json.loads(res.read())
+    logs = get_json(STUB_LOGS_URL, {"Authorization": "Bearer local"})
     logs.sort(key=lambda log: log["timestampMs"])
     return [
         json.loads(log["request"]["body"])
         for log in logs
         if log["request"]["urlPath"] == "/api/chat.postMessage" and marker in log["request"]["body"]
     ]
-
-
-def _span_names(trace_id: str, timeout: int = 15) -> set[str]:
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        try:
-            with urllib.request.urlopen(f"{JAEGER_URL}/api/traces/{trace_id}", timeout=5) as res:
-                data = json.loads(res.read())
-            if data["data"]:
-                return {span["operationName"] for span in data["data"][0]["spans"]}
-        except urllib.error.HTTPError:
-            pass  # まだ Jaeger に届いていない
-        time.sleep(1)
-    return set()
 
 
 @pytest.mark.parametrize(
@@ -85,7 +47,7 @@ def test_sends_to_destination(destination, span):
     response = _invoke(destination, f"宛先の結合テスト {uuid.uuid4()}", trace_id)
 
     assert response["statusCode"] == 200
-    assert span in _span_names(trace_id)
+    assert span in wait_for_spans(trace_id)
 
 
 def test_slack_receives_channel_and_escaped_text():
@@ -131,15 +93,18 @@ def test_slack_message_is_not_posted_again():
 
     assert first["statusCode"] == 200
     assert _invoke("test-slack", message, trace_id) == first
-    span_names = _span_names(trace_id)
-    assert "handle_notify" in span_names
-    assert "post_slack_message" not in span_names
+    spans = wait_for_spans(trace_id)
+    assert "handle_notify" in spans
+    assert "post_slack_message" not in spans
 
 
 def test_slack_dry_run():
-    response = _invoke("test-slack", "dry run", dry_run=True)
+    marker = str(uuid.uuid4())
+
+    response = _invoke("test-slack", f"dry run {marker}", dry_run=True)
 
     assert json.loads(response["body"]) == {"message": "Dry run: would send 1 message(s)"}
+    assert _slack_posts(marker) == []
 
 
 def test_slack_error_is_502():

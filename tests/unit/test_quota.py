@@ -6,10 +6,10 @@ from collections.abc import Iterator
 from typing import Any
 from unittest.mock import MagicMock, call, patch
 
-import boto3
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError
 from botocore.stub import Stubber
+from conftest import aws_client
 from opentelemetry.logs import NoOpLoggerProvider
 from opentelemetry.sdk.logs import LoggerProvider
 
@@ -50,12 +50,7 @@ def urlopen() -> Iterator[MagicMock]:
 
 @pytest.fixture
 def ssm() -> Iterator[Stubber]:
-    client = boto3.client(
-        "ssm",
-        region_name="ap-northeast-1",
-        aws_access_key_id="testing",
-        aws_secret_access_key="testing",
-    )
+    client = aws_client("ssm")
     with patch.object(lambda_function, "_create_ssm_client", return_value=client):
         with Stubber(client) as stubber:
             yield stubber
@@ -163,7 +158,7 @@ class TestGetMessageQuota:
     @pytest.mark.parametrize("value", [None, "200", True])
     def test_raises_on_unexpected_value(self, urlopen: MagicMock, value: Any):
         urlopen.return_value = _response({"type": "limited", "value": value})
-        with pytest.raises(QuotaError, match="unexpected value"):
+        with pytest.raises(QuotaError, match="/v2/bot/message/quota returned an unexpected value"):
             get_message_quota("token")
 
 
@@ -195,7 +190,9 @@ class TestGetMessageConsumption:
 
     def test_raises_when_total_usage_is_missing(self, urlopen: MagicMock):
         urlopen.return_value = _response({})
-        with pytest.raises(QuotaError, match="unexpected totalUsage"):
+        with pytest.raises(
+            QuotaError, match="/v2/bot/message/quota/consumption returned an unexpected totalUsage"
+        ):
             get_message_consumption("token")
 
 
