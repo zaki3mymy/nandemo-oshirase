@@ -41,6 +41,9 @@ tf-fmt: ## Terraform を整形する（ファイルを書き換える）
 
 TF_DIRS := tf/envs/prod tf/envs/dev
 
+# デプロイ用に init した .terraform があると、-backend=false でもその backend（S3）に接続するので、データの置き場所を分ける
+tf-validate: export TF_DATA_DIR := .terraform/validate
+
 .PHONY: tf-validate
 tf-validate: ## Terraform を検証する（backend の S3 には接続しない）
 	@for dir in $(TF_DIRS); do \

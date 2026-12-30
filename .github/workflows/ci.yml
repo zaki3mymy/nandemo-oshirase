@@ -131,11 +131,6 @@ jobs:
           path: ~/.terraform.d/plugin-cache
           key: terraform-providers-${{ runner.os }}-${{ hashFiles('tf/envs/*/.terraform.lock.hcl') }}
 
-      - name: Terraform init (for validate)
-        run: |
-          terraform -chdir=tf/envs/prod init -backend=false
-          terraform -chdir=tf/envs/dev init -backend=false
-
       # pre-commit/action は内部で Node.js 20 向けの actions/cache を使うため、直接実行する。
       # terraform は flake に入れていないので、上の setup-terraform で入れたものを使う。
       # 単体テスト（pytest のフック）は Test with coverage のジョブで実行するので、ここでは飛ばす。
