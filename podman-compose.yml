@@ -5,6 +5,11 @@ services:
     volumes:
       - ./config/mockoon/line-api.json:/data/line-api.json:ro
     command: ["-d", "/data/line-api.json", "-p", "3000"]
+    environment:
+      # 結合テストが、受け取ったリクエストを管理用の API（/mockoon-admin/logs）で読むためのトークン（ローカル専用のダミー）
+      MOCKOON_ADMIN_API_TOKEN: local
+    ports:
+      - "127.0.0.1:3001:3000"
     networks:
       - local-net
     stop_signal: SIGKILL

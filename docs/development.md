@@ -54,7 +54,7 @@ cp .env.example .env.local
 
 `podman-compose` を使い、lambdaコンテナ（AWS Lambda Runtime Interface Emulator）と、LINE APIのスタブ（`mockoon/cli`）、OTelのテレメトリ収集・可視化スタック（otel-collector / Jaeger / Prometheus / Loki / Grafana）を起動して疎通確認できます。lambdaコンテナは `LINE_API_BASE_URL=http://stub:3000` を参照し、本番のLINE APIではなくstubにリクエストを送ります。
 
-[再送](architecture.md#再送冪等性)の再送キーは DynamoDB Local（`dynamodb`、`http://localhost:8000`）に保存します。テーブルは `dynamodb-init` が起動時に作ります（データはメモリにだけあり、止めると消えます）。宛先は `podman-compose.yml` の環境変数 `DESTINATIONS` で決めていて、`/notify/test-line` と `/notify/test-slack` を使えます。Slack API も同じ stub が受けます（ボディに `__error__` が含まれると、`200` で `{"ok": false}` を返します）。stub の push API は、ボディに `__error__` が含まれると `500` を、`__already_sent__` が含まれると `409`（送信済みの再送キー）を返します。
+[再送](architecture.md#再送冪等性)の再送キーは DynamoDB Local（`dynamodb`、`http://localhost:8000`）に保存します。テーブルは `dynamodb-init` が起動時に作ります（データはメモリにだけあり、止めると消えます）。宛先は `podman-compose.yml` の環境変数 `DESTINATIONS` で決めていて、`/notify/test-line` と `/notify/test-slack` を使えます。Slack API も同じ stub が受けます（ボディに `__error__` が含まれると、`200` で `{"ok": false}` を返します）。stub が受け取ったリクエストは `curl -H "Authorization: Bearer local" "http://localhost:3001/mockoon-admin/logs?limit=100"` で見られます。stub の push API は、ボディに `__error__` が含まれると `500` を、`__already_sent__` が含まれると `409`（送信済みの再送キー）を返します。
 
 ```bash
 podman-compose up --build
