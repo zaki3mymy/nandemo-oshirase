@@ -16,7 +16,7 @@ services:
 
   dynamodb:
     # amazon/dynamodb-local:3.3.2
-    image: amazon/dynamodb-local@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86
+    image: &dynamodb-local-image amazon/dynamodb-local@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86
     command: ["-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb"]
     ports:
       - "8000:8000"
@@ -27,7 +27,7 @@ services:
   # aws-cli のイメージ（展開後 約 650MB）を取得しなくて済むよう、dynamodb と同じイメージの curl で API を呼ぶ。
   # DynamoDB Local は署名を確かめないので、Authorization の値はダミーでよい（アクセスキーは local）
   dynamodb-init:
-    image: amazon/dynamodb-local@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86
+    image: *dynamodb-local-image
     entrypoint: ["curl"]
     # DynamoDB Local の起動を待ってから作る
     command:
