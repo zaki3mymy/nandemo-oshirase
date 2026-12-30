@@ -1,0 +1,66 @@
+name: tmp measure
+on:
+  push:
+    branches: [claude/project-thread-93yp16]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    name: ${{ matrix.v }} ${{ matrix.n }}
+    strategy:
+      fail-fast: false
+      matrix:
+        v: [base, slim, tmpfs, tmpfs-slim]
+        n: [1, 2, 3, 4, 5, 6]
+    env:
+      V: ${{ matrix.v }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --dev && cp .env.example .env.local
+      - name: Prepare
+        run: |
+          docker info | grep -iE 'storage|driver-type|root dir|Server Version'; free -g; df -h / /mnt || true
+          case "$V" in base | tmpfs) git show origin/develop:podman-compose.yml > podman-compose.yml 2>/dev/null || git show HEAD~1:podman-compose.yml > podman-compose.yml ;; esac
+          grep -c aws-cli podman-compose.yml || true
+      - name: Tmpfs
+        if: startsWith(matrix.v, 'tmpfs')
+        run: |
+          sudo systemctl stop docker.socket docker containerd
+          for d in /var/lib/docker /var/lib/containerd; do sudo mount -t tmpfs -o size=10g tmpfs "$d"; done
+          sudo systemctl start containerd docker
+      - name: Stack
+        run: |
+          args=()
+          case "$V" in *slim)
+            mkdir -p "$RUNNER_TEMP/docs/docs" && echo '<html></html>' > "$RUNNER_TEMP/docs/docs/docs.html"
+            args=(--build-context "docs-builder=$RUNNER_TEMP/docs") ;;
+          esac
+          docker compose -f podman-compose.yml up -d --no-build stub dynamodb dynamodb-init otel-collector jaeger prometheus loki &
+          services=$!
+          docker build "${args[@]}" -f Containerfile -t nandemo-oshirase-lambda:latest -t nandemo-oshirase-lambda-quota:latest . &
+          build=$!
+          wait "$services"
+          wait "$build"
+          init_exit=$(docker wait "$(docker compose -f podman-compose.yml ps -aq dynamodb-init)")
+          [ "$init_exit" = "0" ]
+          docker compose -f podman-compose.yml up -d --no-build --no-deps lambda lambda-quota
+      - name: Healthy
+        run: |
+          for _ in $(seq 1 120); do
+            ok=1
+            for u in http://localhost:13133/ http://localhost:9090/-/healthy http://localhost:16686/api/services http://localhost:3100/ready; do curl -sf --max-time 2 "$u" > /dev/null || ok=0; done
+            [ $ok = 1 ] && exit 0
+            sleep 0.5
+          done
+          exit 1
+      - name: Tests
+        run: uv run pytest tests/integration/
+      - name: Usage
+        if: always()
+        run: free -m; df -h | grep -E 'tmpfs|/$'
