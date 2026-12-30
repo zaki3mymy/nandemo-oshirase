@@ -28,11 +28,14 @@ def test_returns_usage_and_limit():
 
 
 def test_usage_and_limit_recorded_in_prometheus():
+    start = time.time()
     _invoke_quota_lambda()
     wait_for_next_scrape()
     # unit が {message} なので、Prometheus の名前に単位の接尾辞（_ratio など）は付かない
-    assert prometheus_value("line_quota_consumption") == 42
-    assert prometheus_value("line_quota_limit") == 200
+    for name, value in (("line_quota_consumption", 42), ("line_quota_limit", 200)):
+        assert prometheus_value(name) == value
+        # 値はいつも同じなので、前の実行の値で成功しないよう、記録した時刻も確かめる
+        assert (prometheus_value(f"timestamp({name})") or 0) >= start
 
 
 def test_line_api_calls_recorded_in_jaeger():
