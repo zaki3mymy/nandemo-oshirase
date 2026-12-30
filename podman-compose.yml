@@ -94,8 +94,13 @@ services:
     image: grafana/loki@sha256:0db216b630ae1f348a1584c67f3cead8b4c1fc839169a39501db664744158e28
     # 既定では、準備ができてから 15 秒たつまで /ready が 200 を返さない（ingester.min-ready-duration）。
     # ローカルの 1 台構成では待つ必要がないので 0 にする（結合テストの起動待ちが 15 秒短くなる）。
+    # また、query-frontend が scheduler を探す間隔は既定で 10 秒で、起動直後の 1 回目で見つからないと、
+    # /ready が 200 を返すまで約 10 秒かかる。1 秒にして、すぐに見つかるようにする。
     # command を指定するとイメージの既定の引数が置き換わるので、設定ファイルも指定する
-    command: ["-config.file=/etc/loki/local-config.yaml", "-ingester.min-ready-duration=0s"]
+    command:
+      - "-config.file=/etc/loki/local-config.yaml"
+      - "-ingester.min-ready-duration=0s"
+      - "-frontend.scheduler-dns-lookup-period=1s"
     ports:
       - "3100:3100"
     networks:

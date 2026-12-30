@@ -625,12 +625,13 @@ jobs:
 
   # CI の結果をまとめる。ruleset では、このジョブを必須チェックにする。
   # 必ず動いて結果を報告するので、関係するファイルが変わっていない PR でも、必須チェックが待機中のまま残らない。
-  # どれかのジョブが失敗・キャンセルなら失敗にし、スキップは成功として扱う
+  # どれかのジョブが失敗・キャンセルなら失敗にし、スキップは成功として扱う。
+  # terraform-plan-comment は plan の結果を PR に書くだけなので待たない（plan の失敗は terraform-plan で分かる）
   ci-result:
     runs-on: ubuntu-latest
     name: CI result
     if: always()
-    needs: [changes, pre-commit, gitleaks, test-unit, test-integration, terraform-plan, terraform-plan-comment]
+    needs: [changes, pre-commit, gitleaks, test-unit, test-integration, terraform-plan]
     permissions: {}
 
     steps:

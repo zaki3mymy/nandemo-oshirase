@@ -93,14 +93,6 @@ jobs:
           # terraform の出力の ARN に出るアカウント ID を、ログでマスクする
           mask-aws-account-id: true
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-
-      - name: Install dependencies
-        run: uv sync --dev
-
       # /docs に表示するバージョン。
       # main: これから打つタグ（例: v1.3.0）。数える PR がなくタグを打たないときは、前のタグ
       # develop: git describe --tags（例: v1.2.1-3-gabc1234。最新のタグからのコミット数とコミットの sha が付く）
@@ -256,14 +248,24 @@ jobs:
             -backend-config="key=${{ steps.config.outputs.state_key }}" \
             -backend-config="region=${{ env.AWS_REGION }}"
 
-      # API Gateway の ID（エンドポイントのホスト名）を、このジョブのログでもマスクする
-      - name: Mask the API Gateway ID
+      # terraform output は 1 回に 2 秒ほどかかるので、ここで 1 回だけ読み、あとのステップには環境変数で渡す。
+      # API キーと、API Gateway の ID（エンドポイントのホスト名）は、渡す前にこのジョブのログでもマスクする
+      - name: Read Terraform outputs
         run: |
           cd ${{ steps.config.outputs.tf_dir }}
-          endpoint=$(terraform output -raw api_endpoint)
-          api_id=${endpoint#https://}
+          outputs=$(terraform output -json)
+          api_key=$(jq -er '.api_key.value' <<< "$outputs")
+          echo "::add-mask::$api_key"
+          api_endpoint=$(jq -er '.api_endpoint.value' <<< "$outputs")
+          api_id=${api_endpoint#https://}
           api_id=${api_id%%.*}
           echo "::add-mask::$api_id"
+          quota_function_name=$(jq -er '.quota_lambda_function_name.value' <<< "$outputs")
+          {
+            echo "API_KEY=$api_key"
+            echo "API_ENDPOINT=$api_endpoint"
+            echo "QUOTA_FUNCTION_NAME=$quota_function_name"
+          } >> "$GITHUB_ENV"
 
       # dev・本番とも dry run で呼び出し、LINE には送信しない。API キー・API Gateway・Lambda・
       # LINE の認証情報の読み込みと、LINE の validate API によるトークンの確認までを行う。
@@ -275,10 +277,6 @@ jobs:
           PAYLOAD: '{"message": "GitHub Actions deployment completed!", "dry_run": true}'
           EXPECTED: "Dry run: would send 1 message(s)"
         run: |
-          API_ENDPOINT=$(cd ${{ steps.config.outputs.tf_dir }} && terraform output -raw api_endpoint)
-          API_KEY=$(cd ${{ steps.config.outputs.tf_dir }} && terraform output -raw api_key)
-          echo "::add-mask::$API_KEY"
-
           TRACE_ID=$(openssl rand -hex 16)
           echo "Trace ID: $TRACE_ID"
           {
@@ -308,10 +306,6 @@ jobs:
       # Slack の宛先やトークンが登録されていない環境でも動く
       - name: Test POST /notify/{destination}
         run: |
-          API_ENDPOINT=$(cd ${{ steps.config.outputs.tf_dir }} && terraform output -raw api_endpoint)
-          API_KEY=$(cd ${{ steps.config.outputs.tf_dir }} && terraform output -raw api_key)
-          echo "::add-mask::$API_KEY"
-
           HTTP_STATUS=$(curl -s -o response.json -w "%{http_code}" -X POST "$API_ENDPOINT/ci-unknown" \
             -H "x-api-key: $API_KEY" \
             -H "Content-Type: application/json" \
@@ -359,7 +353,9 @@ jobs:
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
-      # 発火まで 1〜2 分かかるので、先に登録し、待つ間にほかの確認を進める。
+      # 発火を待つ間にほかの確認を進められるよう、先に登録する。
+      # cron は分単位なので、次の分の始まりまで 20 秒以上あれば次の分に、なければその次の分に発火させる
+      # （登録が発火の時刻に間に合わないと、発火しないままになるため）。
       # POST /notify より前には登録しない。先に発火すると、POST /notify がウォームスタートになり、
       # コールドスタートの初期化の span を確かめられなくなる
       - name: Register the schedule for the scheduler fire test
@@ -371,51 +367,69 @@ jobs:
             echo "name=$NAME"
             echo "start_ms=$(( $(date +%s) * 1000 ))"
           } >> "$GITHUB_OUTPUT"
-          read -r MIN HOUR DAY MONTH YEAR <<< "$(TZ=Asia/Tokyo date -d '+2 min' '+%M %H %d %m %Y')"
+          NOW=$(date +%s)
+          FIRE_AT=$(( (NOW + 20 + 59) / 60 * 60 ))
+          read -r MIN HOUR DAY MONTH YEAR <<< "$(TZ=Asia/Tokyo date -d "@$FIRE_AT" '+%M %H %d %m %Y')"
           uv run oshirase --env dev schedule add "$NAME" \
             --cron "$((10#$MIN)) $((10#$HOUR)) $((10#$DAY)) $((10#$MONTH)) ? $YEAR" \
             -m "CI smoke test: scheduler fired (${{ github.sha }})" \
             --dry-run
 
-      # LINE の利用数を取得する Lambda を1回呼び、エラーにならないことを確かめる（dev・本番とも）。
-      # LINE の quota・quota/consumption API は読み取りだけなので、月の送信数は使わない。
-      # dev には定時実行がないので、dev で実際の LINE API で動くことを確かめられるのはここだけ
-      - name: Test the LINE quota Lambda
-        run: |
-          FUNCTION_NAME=$(cd ${{ steps.config.outputs.tf_dir }} && terraform output -raw quota_lambda_function_name)
-          aws lambda invoke --function-name "$FUNCTION_NAME" --payload '{}' \
-            --cli-binary-format raw-in-base64-out quota-response.json > quota-invoke.json
-          cat quota-invoke.json
-          cat quota-response.json
-          echo
-
-          if jq -e 'has("FunctionError")' quota-invoke.json > /dev/null; then
-            echo "The LINE quota Lambda failed"
-            exit 1
-          fi
-          if ! jq -e '.totalUsage | type == "number"' quota-response.json > /dev/null; then
-            echo "The LINE quota Lambda did not return totalUsage"
-            exit 1
-          fi
-          echo "LINE quota Lambda test passed!"
-
-      - name: Smoke test oshirase CLI
+      # 次の 2 つは互いに関係しないので、同時に動かす。ログが混ざらないよう、出力はファイルに書き、終わってから順に出す。
+      # - LINE の利用数を取得する Lambda を1回呼び、エラーにならないことを確かめる（dev・本番とも）。
+      #   LINE の quota・quota/consumption API は読み取りだけなので、月の送信数は使わない。
+      #   dev には定時実行がないので、dev で実際の LINE API で動くことを確かめられるのはここだけ
+      # - oshirase CLI で、スケジュールの登録から削除までができることを確かめる
+      - name: Test the LINE quota Lambda and oshirase CLI
         env:
           ENV: ${{ steps.config.outputs.env }}
         run: |
-          NAME="ci-${{ github.run_id }}"
-          uv run oshirase --env "$ENV" schedule add "$NAME" --weekly sun --at 03:00 -m "CI smoke test"
-          uv run oshirase --env "$ENV" schedule list | grep -q "^$NAME "
-          uv run oshirase --env "$ENV" schedule show "$NAME"
-          uv run oshirase --env "$ENV" schedule update "$NAME" --at 04:00
-          uv run oshirase --env "$ENV" schedule disable "$NAME"
-          uv run oshirase --env "$ENV" schedule delete "$NAME"
+          test_quota() {
+            aws lambda invoke --function-name "$QUOTA_FUNCTION_NAME" --payload '{}' \
+              --cli-binary-format raw-in-base64-out quota-response.json > quota-invoke.json
+            cat quota-invoke.json
+            cat quota-response.json
+            echo
+
+            if jq -e 'has("FunctionError")' quota-invoke.json > /dev/null; then
+              echo "The LINE quota Lambda failed"
+              exit 1
+            fi
+            if ! jq -e '.totalUsage | type == "number"' quota-response.json > /dev/null; then
+              echo "The LINE quota Lambda did not return totalUsage"
+              exit 1
+            fi
+            echo "LINE quota Lambda test passed!"
+          }
+
+          test_cli() {
+            NAME="ci-${{ github.run_id }}"
+            uv run oshirase --env "$ENV" schedule add "$NAME" --weekly sun --at 03:00 -m "CI smoke test"
+            uv run oshirase --env "$ENV" schedule list | grep -q "^$NAME "
+            uv run oshirase --env "$ENV" schedule show "$NAME"
+            uv run oshirase --env "$ENV" schedule update "$NAME" --at 04:00
+            uv run oshirase --env "$ENV" schedule disable "$NAME"
+            uv run oshirase --env "$ENV" schedule delete "$NAME"
+            echo "oshirase CLI test passed!"
+          }
+
+          # & で動かした関数の中でも set -e は効くので、途中で失敗したらそこで止まり、wait が失敗を返す
+          test_quota > "$RUNNER_TEMP/quota.log" 2>&1 &
+          quota=$!
+          test_cli > "$RUNNER_TEMP/cli.log" 2>&1 &
+          cli=$!
+
+          # 片方が失敗しても、両方の結果を出してから失敗にする
+          failed=0
+          wait "$quota" || failed=1
+          wait "$cli" || failed=1
+          cat "$RUNNER_TEMP/quota.log" "$RUNNER_TEMP/cli.log"
+          exit "$failed"
 
       - name: Test GET /docs
         env:
           VERSION: ${{ steps.config.outputs.version }}
         run: |
-          API_ENDPOINT=$(cd ${{ steps.config.outputs.tf_dir }} && terraform output -raw api_endpoint)
           DOCS_URL="${API_ENDPOINT%/notify}/docs"
 
           HTTP_STATUS=$(curl -s -o docs.html -w "%{http_code}" "$DOCS_URL")
@@ -464,7 +478,7 @@ jobs:
                 break
               fi
             fi
-            sleep 15
+            sleep 5
           done
 
           if [ -z "${PASSED:-}" ]; then
