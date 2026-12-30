@@ -240,6 +240,17 @@ jobs:
       - name: Create local env file
         run: cp .env.example .env.local
 
+      # Docker のデータをメモリ（tmpfs）に置く。ディスクに置くと、イメージの展開（約 4GB）のあとに
+      # 約 12 秒、起動もビルドも進まなくなることが多かった（6 回ずつの中央値で、下の起動が 43.5 秒から 19.5 秒になった）。
+      # ランナーのメモリは 16GB で、テストが終わった時点で約 9GB 空いている。size は、使いすぎたときに
+      # メモリ不足で落ちる前に「空き容量なし」で失敗させるための上限
+      - name: Put Docker data on tmpfs
+        run: |
+          sudo systemctl stop docker.socket docker containerd
+          sudo mount -t tmpfs -o size=2g tmpfs /var/lib/docker
+          sudo mount -t tmpfs -o size=8g tmpfs /var/lib/containerd
+          sudo systemctl start containerd docker
+
       # Lambda 以外のサービスの起動（イメージの pull が大半）と、Lambda のイメージのビルドを同時に行い、
       # 両方が終わってから Lambda を起動する。
       # Lambda のイメージ（lambda・lambda-quota で共通）は 1 回だけビルドし、compose が付ける名前
