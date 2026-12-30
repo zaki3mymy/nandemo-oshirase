@@ -16,23 +16,50 @@ import pytest
 
 LAMBDA_URL = "http://localhost:9000/2015-03-31/functions/function/invocations"
 JAEGER_URL = "http://localhost:16686"
+STUB_LOGS_URL = "http://localhost:3001/mockoon-admin/logs"
 
 
 def _invoke(destination: str, message: str, trace_id: str | None = None, **body: bool) -> dict:
     traceparent = f"00-{trace_id or secrets.token_hex(16)}-00f067aa0ba902b7-01"
-    event = json.dumps(
+    return _invoke_lambda(
         {
             "httpMethod": "POST",
             "path": f"/notify/{destination}",
             "headers": {"x-api-key": "test", "traceparent": traceparent},
             "body": json.dumps({"message": message, **body}),
         }
-    ).encode()
+    )
+
+
+def _invoke_scheduled(messages: list[str]) -> dict:
+    return _invoke_lambda(
+        {
+            "source": "nandemo-oshirase.scheduler",
+            "messages": messages,
+            "destination": "test-slack",
+        }
+    )
+
+
+def _invoke_lambda(event: dict) -> dict:
     req = urllib.request.Request(
-        LAMBDA_URL, data=event, headers={"Content-Type": "application/json"}
+        LAMBDA_URL, data=json.dumps(event).encode(), headers={"Content-Type": "application/json"}
     )
     with urllib.request.urlopen(req, timeout=10) as res:
         return json.loads(res.read())
+
+
+def _slack_posts(marker: str) -> list[dict]:
+    """Return the chat.postMessage payloads containing marker that the stub received, in order."""
+    req = urllib.request.Request(STUB_LOGS_URL, headers={"Authorization": "Bearer local"})
+    with urllib.request.urlopen(req, timeout=5) as res:
+        logs = json.loads(res.read())
+    logs.sort(key=lambda log: log["timestampMs"])
+    return [
+        json.loads(log["request"]["body"])
+        for log in logs
+        if log["request"]["urlPath"] == "/api/chat.postMessage" and marker in log["request"]["body"]
+    ]
 
 
 def _span_names(trace_id: str, timeout: int = 15) -> set[str]:
@@ -59,6 +86,41 @@ def test_sends_to_destination(destination, span):
 
     assert response["statusCode"] == 200
     assert span in _span_names(trace_id)
+
+
+def test_slack_receives_channel_and_escaped_text():
+    marker = str(uuid.uuid4())
+
+    response = _invoke("test-slack", f"<!channel> *A* & B {marker}")
+
+    assert response["statusCode"] == 200
+    assert _slack_posts(marker) == [
+        {
+            "channel": "C-test",
+            "text": f"&lt;!channel&gt; *A* &amp; B {marker}",
+            "mrkdwn": False,
+        }
+    ]
+
+
+def test_scheduled_messages_are_posted_to_slack_in_order():
+    marker = str(uuid.uuid4())
+
+    response = _invoke_scheduled([f"1 {marker}", f"2 {marker}"])
+
+    assert response["statusCode"] == 200
+    assert [(post["channel"], post["text"]) for post in _slack_posts(marker)] == [
+        ("C-test", f"1 {marker}"),
+        ("C-test", f"2 {marker}"),
+    ]
+
+
+def test_scheduled_slack_error_fails_invocation():
+    # 非同期の呼び出しは戻り値が捨てられるので、例外にならないと Lambda がリトライしない
+    response = _invoke_scheduled([f"__error__ {uuid.uuid4()}"])
+
+    assert response["errorType"] == "ScheduledNotificationError"
+    assert "channel_not_found" in response["errorMessage"]
 
 
 def test_slack_message_is_not_posted_again():
