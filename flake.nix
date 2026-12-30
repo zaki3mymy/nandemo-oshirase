@@ -24,6 +24,8 @@
             # Python 本体は入れない。uv が .python-version を見て入れる（CI の setup-uv と同じ）
             # ruff などの Python のツールは、uv.lock で管理する（uv run で使う）
             uv
+            # 開発で使うコマンド（Makefile のターゲット）
+            gnumake
             pre-commit
             # scripts/build-docs.sh の npx（@redocly/cli で API のドキュメントをビルドする）
             nodejs

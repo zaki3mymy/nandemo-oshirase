@@ -50,7 +50,7 @@ jobs:
               src/* | tests/* | tf/* | scripts/* | .github/workflows/* | .github/scripts/* | \
               openapi.yaml | Containerfile | podman-compose.yml | config/* | .env.example | \
               pyproject.toml | uv.lock | \
-              .pre-commit-config.yaml | .python-version | flake.nix | flake.lock)
+              .pre-commit-config.yaml | Makefile | .python-version | flake.nix | flake.lock)
                 echo "matched: $f"
                 code=true
                 ;;
@@ -58,7 +58,7 @@ jobs:
             # 検査の決まり（フックとその設定）やツール・依存のバージョンが変わったら、
             # 変わっていないファイルも結果が変わりうるので、すべてのファイルを検査する
             case "$f" in
-              .pre-commit-config.yaml | flake.nix | flake.lock | \
+              .pre-commit-config.yaml | Makefile | flake.nix | flake.lock | \
               pyproject.toml | uv.lock | .python-version | tf/*.terraform.lock.hcl)
                 all_files=true
                 ;;
