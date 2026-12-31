@@ -70,7 +70,8 @@ jobs:
                 ;;
             esac
             case "$f" in
-              specs/*) specs=true ;;
+              # Quint のバージョンとコマンドは Makefile にある
+              specs/* | Makefile) specs=true ;;
             esac
           done < "$RUNNER_TEMP/files.txt"
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
@@ -180,7 +181,7 @@ jobs:
           path: ~/.terraform.d/plugin-cache
           key: ${{ steps.tf-cache.outputs.cache-primary-key }}
 
-  # Quint の仕様（specs/）の検証。仕様のファイルが変わった PR でだけ動かす。
+  # Quint の仕様（specs/）の検証。仕様のファイルか Makefile が変わった PR でだけ動かす。
   # Node.js と Java は ubuntu-latest に入っているものを使う
   quint:
     runs-on: ubuntu-latest
