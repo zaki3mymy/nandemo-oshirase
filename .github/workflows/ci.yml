@@ -37,10 +37,12 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            echo "all_files=true" >> "$GITHUB_OUTPUT"
-            # 仕様は PR で検証済みなので、デプロイを待たせないよう、CD では検証しない
-            echo "specs=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "code=true"
+              echo "all_files=true"
+              # 仕様は PR で検証済みなので、デプロイを待たせないよう、CD では検証しない
+              echo "specs=false"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # 名前を変えたファイルは、変更前の名前も判定に入れる（src から外へ移した場合など）
