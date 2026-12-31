@@ -48,6 +48,12 @@
             pre-commit install
           '';
         };
+
+        # 仕様（specs/）の検証に使う。Java なども入って約 1.3GB あり、default に入れると
+        # 仕様と関係のない CI のジョブまで遅くなるので分ける。make quint・make quint-verify がこの中で動かす
+        devShells.quint = pkgs.mkShellNoCC {
+          packages = [ pkgs.quint ];
+        };
       }
     );
 }

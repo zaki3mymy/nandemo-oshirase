@@ -70,8 +70,8 @@ jobs:
                 ;;
             esac
             case "$f" in
-              # Quint のバージョンとコマンドは Makefile にある
-              specs/* | Makefile) specs=true ;;
+              # Quint のバージョンは flake.nix・flake.lock、コマンドは Makefile で決まる
+              specs/* | Makefile | flake.nix | flake.lock) specs=true ;;
             esac
           done < "$RUNNER_TEMP/files.txt"
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
@@ -181,8 +181,9 @@ jobs:
           path: ~/.terraform.d/plugin-cache
           key: ${{ steps.tf-cache.outputs.cache-primary-key }}
 
-  # Quint の仕様（specs/）の検証。仕様のファイルか Makefile が変わった PR でだけ動かす。
-  # Node.js と Java は ubuntu-latest に入っているものを使う
+  # Quint の仕様（specs/）の検証。仕様のファイル、Makefile、flake.nix、flake.lock の
+  # どれかが変わった PR でだけ動かす。
+  # Quint と Java は flake.nix の専用の devShell（quint）に入れ、ほかのジョブでは取得しない
   quint:
     runs-on: ubuntu-latest
     name: Verify Quint specs
@@ -191,6 +192,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Nix
+        uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
+
+      # devShell の用意（ツールの取得）を、ほかのステップと分けて時間を見られるようにする
+      - name: Set up dev shell
+        run: nix develop .#quint -c quint --version
 
       - name: Check specs
         run: make quint

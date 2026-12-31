@@ -55,21 +55,20 @@ tf-validate: ## Terraform を検証する（backend の S3 には接続しない
 tf-layout: ## Terraform のブロックを、決まったファイルに書いているかを検査する
 	pre-commit run terraform-file-layout --all-files
 
-# バージョンはここで固定する。手元に入れなくても動くよう、npx で取る
-QUINT := npx --yes @informalsystems/quint@0.35.1
+# quint は default の devShell に入っていないので、専用の devShell の中で動かす
+QUINT := nix develop .\#quint -c quint
 SPECS := $(wildcard specs/*.qnt)
 
-# 追加のダウンロードが要らない typescript のバックエンドを使う
 .PHONY: quint
 quint: ## Quint の仕様を検査する（型、具体的な流れ、ランダムに選んだ状態遷移）
 	@for spec in $(SPECS); do \
 		$(QUINT) typecheck $$spec && \
-		$(QUINT) test $$spec --backend typescript --max-samples 1 && \
-		$(QUINT) run $$spec --backend typescript --invariants safety --max-samples 1000 --max-steps 40 --verbosity 1 || exit 1; \
+		$(QUINT) test $$spec --max-samples 1 && \
+		$(QUINT) run $$spec --invariants safety --max-samples 1000 --max-steps 40 --verbosity 1 || exit 1; \
 	done
 
 .PHONY: quint-verify
-quint-verify: ## Quint の仕様を、すべての状態を調べて検証する（2分ほどかかる。Java 21 以上が必要）
+quint-verify: ## Quint の仕様を、すべての状態を調べて検証する（2分ほどかかる）
 	@for spec in $(SPECS); do \
 		$(QUINT) verify $$spec --backend tlc --invariants safety || exit 1; \
 	done

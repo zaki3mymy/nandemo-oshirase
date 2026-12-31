@@ -122,14 +122,14 @@ uv run pytest tests/integration/
 
 ## 仕様の検証
 
-二重配信防止の仕様（`specs/*.qnt`）は、[Quint](https://quint-lang.org/) で書いています。Quint は `npx` で取るので、入れる必要はありません（バージョンは [Makefile](../Makefile) で固定しています）。
+二重配信防止の仕様（`specs/*.qnt`）は、[Quint](https://quint-lang.org/) で書いています。Quint と、検証に使う Java は、`flake.nix` の専用の devShell（`quint`）に入れています。どちらのコマンドもその中で動くので、普段の開発環境から実行できます。初回は約 1.3GB をダウンロードします。
 
 | コマンド | 内容 |
 | --- | --- |
 | `make quint` | 型、具体的な流れ（`run ...Test`）、ランダムに選んだ状態遷移を調べる。仕様を変えたコミットでは pre-commit でも動く |
-| `make quint-verify` | リクエスト3件などの小さな大きさで、起こりうるすべての状態を調べる。Java 21 以上が必要で、2分ほどかかる |
+| `make quint-verify` | リクエスト3件などの小さな大きさで、起こりうるすべての状態を調べる。2分ほどかかる |
 
-CI では、仕様のファイルか Makefile が変わった PR でだけ両方を動かします。違反が見つかると、そこに至るまでの状態の列が表示されます。
+CI では、仕様のファイル、Makefile、flake.nix、flake.lock のどれかが変わった PR でだけ両方を動かします。違反が見つかると、そこに至るまでの状態の列が表示されます。
 
 ## ミューテーションテスト
 
