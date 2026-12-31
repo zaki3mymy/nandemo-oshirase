@@ -1,7 +1,7 @@
 """Integration tests for the retry key (X-Line-Retry-Key) stored in DynamoDB Local.
 
 Requires the local stack from `podman-compose up -d` to be running:
-stub (Mockoon), dynamodb, dynamodb-init, otel-collector, jaeger, prometheus and lambda.
+stub (Mockoon), dynamodb, dynamodb-init, otel-collector, jaeger and lambda.
 """
 
 import json

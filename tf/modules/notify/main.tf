@@ -80,8 +80,8 @@ resource "aws_iam_role_policy" "lambda_read_line_credentials" {
   })
 }
 
-# 同じリクエストの再送で使う、LINE の再送キー（X-Line-Retry-Key）を置くテーブル。
-# 項目は 15 分で期限切れになる（期限切れの判定は Lambda が expires_at で行い、TTL は掃除のため）
+# 同じリクエストの再送で二重に届かないように、LINE の再送キー（X-Line-Retry-Key）と Slack の投稿の記録を置くテーブル。
+# 項目は最長 15 分で期限切れになる（期限切れの判定は Lambda が expires_at で行い、TTL は掃除のため）
 resource "aws_dynamodb_table" "retry_keys" {
   name         = "${local.name_prefix}-retry-keys"
   billing_mode = "PAY_PER_REQUEST"
