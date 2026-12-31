@@ -67,7 +67,7 @@ class ScheduledEvent(TypedDict):
     source: str
     messages: list[str]
     schedule_arn: NotRequired[str]
-    # True のときは LINE に送信しない（CD の発火テスト用。oshirase schedule add --dry-run で作る）
+    # True のときは送信しない（CD の発火テスト用。oshirase schedule add --dry-run で作る）
     dry_run: NotRequired[bool]
     # 宛先の名前（oshirase schedule add --to で付ける）。無いときは既定の LINE の宛先に送る
     destination: NotRequired[str]
@@ -98,7 +98,7 @@ class ScheduledNotificationError(Exception):
 @dataclass(frozen=True, slots=True)
 class NotifyRequest:
     messages: list[str]
-    # True のときは LINE に送信しない（デプロイ後の動作確認用）
+    # True のときは送信しない（デプロイ後の動作確認用）
     dry_run: bool = False
 
 

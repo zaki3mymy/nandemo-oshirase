@@ -1,7 +1,7 @@
 """Integration tests for POST /notify with dry_run.
 
 Requires the local stack from `podman-compose up -d` to be running:
-stub (Mockoon), otel-collector, jaeger, prometheus and lambda.
+stub (Mockoon), otel-collector, jaeger and lambda.
 """
 
 import json
