@@ -69,6 +69,13 @@ repos:
         files: ^\.github/workflows/.*\.ya?ml$
         pass_filenames: false
 
+      - id: quint
+        name: Check Quint specs
+        entry: make quint
+        language: system
+        files: \.qnt$
+        pass_filenames: false
+
   # actions にはタグがないので、main のコミットの SHA で固定する
   # （pre-commit autoupdate --bleeding-edge --freeze --repo https://github.com/zaki3mymy/actions で上げる）
   - repo: https://github.com/zaki3mymy/actions

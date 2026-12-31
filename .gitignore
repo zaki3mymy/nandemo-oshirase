@@ -64,3 +64,6 @@ src/nandemo_oshirase/docs.html
 
 # mutmut（ミューテーションテストの作業ディレクトリ）
 mutants/
+
+# Quint（make quint-verify の作業ディレクトリ）
+_apalache-out/

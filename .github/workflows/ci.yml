@@ -27,6 +27,7 @@ jobs:
     outputs:
       code: ${{ steps.filter.outputs.code }}
       all_files: ${{ steps.filter.outputs.all_files }}
+      specs: ${{ steps.filter.outputs.specs }}
 
     steps:
       - name: Check changed files
@@ -38,6 +39,8 @@ jobs:
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
             echo "all_files=true" >> "$GITHUB_OUTPUT"
+            # 仕様は PR で検証済みなので、デプロイを待たせないよう、CD では検証しない
+            echo "specs=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # 名前を変えたファイルは、変更前の名前も判定に入れる（src から外へ移した場合など）
@@ -45,6 +48,7 @@ jobs:
             --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/files.txt"
           code=false
           all_files=false
+          specs=false
           while IFS= read -r f; do
             case "$f" in
               src/* | tests/* | tf/* | scripts/* | .github/workflows/* | .github/scripts/* | \
@@ -63,9 +67,13 @@ jobs:
                 all_files=true
                 ;;
             esac
+            case "$f" in
+              specs/*) specs=true ;;
+            esac
           done < "$RUNNER_TEMP/files.txt"
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
           echo "all_files=$all_files" | tee -a "$GITHUB_OUTPUT"
+          echo "specs=$specs" | tee -a "$GITHUB_OUTPUT"
 
   # pre-commit は flake.nix の devShell の中で実行する（ローカルと同じ pre-commit・uv・actionlint を使う）
   pre-commit:
@@ -134,11 +142,12 @@ jobs:
       # pre-commit/action は内部で Node.js 20 向けの actions/cache を使うため、直接実行する。
       # terraform は flake に入れていないので、上の setup-terraform で入れたものを使う。
       # 単体テスト（pytest のフック）は Test with coverage のジョブで実行するので、ここでは飛ばす。
+      # Quint の仕様のフックは Verify Quint specs のジョブで実行するので飛ばす。
       # gitleaks のフックはステージした変更だけを見て、CI では何も検査しないので飛ばす（gitleaks のジョブで検査する）。
       # PR では、手元でコミットするときと同じく、変わったファイルだけを検査する（changes ジョブの all_files を参照）
       - name: Run pre-commit
         env:
-          SKIP: pytest,gitleaks-system
+          SKIP: pytest,gitleaks-system,quint
           ALL_FILES: ${{ needs.changes.outputs.all_files }}
         run: |
           if [ "$ALL_FILES" = "true" ]; then
@@ -168,6 +177,23 @@ jobs:
         with:
           path: ~/.terraform.d/plugin-cache
           key: ${{ steps.tf-cache.outputs.cache-primary-key }}
+
+  # Quint の仕様（specs/）の検証。仕様のファイルが変わった PR でだけ動かす。
+  # Node.js と Java は ubuntu-latest に入っているものを使う
+  quint:
+    runs-on: ubuntu-latest
+    name: Verify Quint specs
+    needs: changes
+    if: needs.changes.outputs.specs == 'true'
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check specs
+        run: make quint
+
+      - name: Verify all reachable states
+        run: make quint-verify
 
   test-unit:
     runs-on: ubuntu-latest
@@ -627,7 +653,7 @@ jobs:
     runs-on: ubuntu-latest
     name: CI result
     if: always()
-    needs: [changes, pre-commit, gitleaks, test-unit, test-integration, terraform-plan]
+    needs: [changes, pre-commit, gitleaks, quint, test-unit, test-integration, terraform-plan]
     permissions: {}
 
     steps:
