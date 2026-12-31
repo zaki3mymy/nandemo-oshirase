@@ -196,16 +196,6 @@ module slackDelivery {
     posts' = posts,
   }
 
-  // すべて終わった状態。検証で行き止まりと区別するために、そのまま留まる
-  action stay = all {
-    now == MAX_TIME,
-    REQUESTS.forall(r => not(isRunning(r))),
-    now' = now,
-    requests' = requests,
-    records' = records,
-    posts' = posts,
-  }
-
   action step = {
     nondet r = REQUESTS.oneOf()
     nondet confirmed = Set(true, false).oneOf()
@@ -219,7 +209,6 @@ module slackDelivery {
       recordResultFails(r),
       crash(r),
       tick,
-      stay,
     }
   }
 

@@ -69,7 +69,7 @@ quint: ## Quint の仕様を検査する（型、具体的な流れ、ランダ�
 	done
 
 .PHONY: quint-verify
-quint-verify: ## Quint の仕様を、すべての状態を調べて検証する（2分ほどかかる。Java が必要）
+quint-verify: ## Quint の仕様を、すべての状態を調べて検証する（2分ほどかかる。Java 21 以上が必要）
 	@for spec in $(SPECS); do \
 		$(QUINT) verify $$spec --backend tlc --invariants safety || exit 1; \
 	done

@@ -12,7 +12,7 @@ module lineDelivery {
   // 実装の RETRY_KEY_TTL_SECONDS（15分）
   pure val WINDOW = 3
   // LINE が再送キーを覚えている時間（最初のリクエストから24時間）
-  pure val LINE_KEY_VALIDITY = 6
+  pure val LINE_KEY_VALIDITY = 4
   pure val MAX_TIME = 5
 
   pure val REQUESTS = Set(1, 2, 3)
@@ -192,17 +192,6 @@ module lineDelivery {
     keepLine,
   }
 
-  // すべて終わった状態。検証で行き止まりと区別するために、そのまま留まる
-  action stay = all {
-    now == MAX_TIME,
-    REQUESTS.forall(r => not(isRunning(r))),
-    now' = now,
-    requests' = requests,
-    records' = records,
-    nextKeyId' = nextKeyId,
-    keepLine,
-  }
-
   action step = {
     nondet r = REQUESTS.oneOf()
     nondet confirmed = Set(true, false).oneOf()
@@ -214,7 +203,6 @@ module lineDelivery {
       pushRejected(r),
       crash(r),
       tick,
-      stay,
     }
   }
 
