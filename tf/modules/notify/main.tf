@@ -242,13 +242,14 @@ resource "aws_api_gateway_resource" "webhook" {
   path_part   = "webhook"
 }
 
-# API Gateway Method: POST /webhook (APIキー不要 - LINEプラットフォームから送信される)
+# LINE の送り先の ID を調べるときだけ使う。LINE は API キーを付けられないので、ふだんは API キーを必須にして閉じておき、
+# 使うときだけ false にする（docs/deployment.md の「LINE の送り先の ID を調べる」）
 resource "aws_api_gateway_method" "webhook_post" {
   rest_api_id      = aws_api_gateway_rest_api.api.id
   resource_id      = aws_api_gateway_resource.webhook.id
   http_method      = "POST"
   authorization    = "NONE"
-  api_key_required = false
+  api_key_required = true
 }
 
 resource "aws_api_gateway_integration" "webhook_integration" {
