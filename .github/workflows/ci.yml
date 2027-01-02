@@ -48,8 +48,9 @@ jobs:
           while IFS= read -r f; do
             case "$f" in
               src/* | tests/* | tf/* | scripts/* | .github/workflows/* | .github/scripts/* | \
-              openapi.yaml | Containerfile | pyproject.toml | uv.lock | \
-              .pre-commit-config.yaml | .python-version | flake.nix | flake.lock)
+              openapi.yaml | Containerfile | podman-compose.yml | config/* | .env.example | \
+              pyproject.toml | uv.lock | \
+              .pre-commit-config.yaml | Makefile | .python-version | flake.nix | flake.lock)
                 echo "matched: $f"
                 code=true
                 ;;
@@ -57,7 +58,7 @@ jobs:
             # 検査の決まり（フックとその設定）やツール・依存のバージョンが変わったら、
             # 変わっていないファイルも結果が変わりうるので、すべてのファイルを検査する
             case "$f" in
-              .pre-commit-config.yaml | flake.nix | flake.lock | \
+              .pre-commit-config.yaml | Makefile | flake.nix | flake.lock | \
               pyproject.toml | uv.lock | .python-version | tf/*.terraform.lock.hcl)
                 all_files=true
                 ;;
@@ -129,11 +130,6 @@ jobs:
         with:
           path: ~/.terraform.d/plugin-cache
           key: terraform-providers-${{ runner.os }}-${{ hashFiles('tf/envs/*/.terraform.lock.hcl') }}
-
-      - name: Terraform init (for validate)
-        run: |
-          terraform -chdir=tf/envs/prod init -backend=false
-          terraform -chdir=tf/envs/dev init -backend=false
 
       # pre-commit/action は内部で Node.js 20 向けの actions/cache を使うため、直接実行する。
       # terraform は flake に入れていないので、上の setup-terraform で入れたものを使う。
@@ -239,6 +235,17 @@ jobs:
 
       - name: Create local env file
         run: cp .env.example .env.local
+
+      # Docker のデータをメモリ（tmpfs）に置く。ディスクに置くと、イメージの展開（約 4GB）のあとに
+      # 約 12 秒、起動もビルドも進まなくなることが多かった（6 回ずつの中央値で、下の起動が 43.5 秒から 19.5 秒になった）。
+      # ランナーのメモリは 16GB で、テストが終わった時点で約 9GB 空いている。size は、使いすぎたときに
+      # メモリ不足で落ちる前に「空き容量なし」で失敗させるための上限
+      - name: Put Docker data on tmpfs
+        run: |
+          sudo systemctl stop docker.socket docker containerd
+          sudo mount -t tmpfs -o size=2g tmpfs /var/lib/docker
+          sudo mount -t tmpfs -o size=8g tmpfs /var/lib/containerd
+          sudo systemctl start containerd docker
 
       # Lambda 以外のサービスの起動（イメージの pull が大半）と、Lambda のイメージのビルドを同時に行い、
       # 両方が終わってから Lambda を起動する。
@@ -614,12 +621,13 @@ jobs:
 
   # CI の結果をまとめる。ruleset では、このジョブを必須チェックにする。
   # 必ず動いて結果を報告するので、関係するファイルが変わっていない PR でも、必須チェックが待機中のまま残らない。
-  # どれかのジョブが失敗・キャンセルなら失敗にし、スキップは成功として扱う
+  # どれかのジョブが失敗・キャンセルなら失敗にし、スキップは成功として扱う。
+  # terraform-plan-comment は plan の結果を PR に書くだけなので待たない（plan の失敗は terraform-plan で分かる）
   ci-result:
     runs-on: ubuntu-latest
     name: CI result
     if: always()
-    needs: [changes, pre-commit, gitleaks, test-unit, test-integration, terraform-plan, terraform-plan-comment]
+    needs: [changes, pre-commit, gitleaks, test-unit, test-integration, terraform-plan]
     permissions: {}
 
     steps:

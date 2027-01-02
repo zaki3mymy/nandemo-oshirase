@@ -7,20 +7,22 @@ from dataclasses import dataclass
 from typing import Any
 from unittest.mock import patch
 
-import boto3
 import pytest
 from botocore.response import StreamingBody
 from botocore.stub import ANY, Stubber
+from conftest import aws_client
 
 from oshirase_cli.main import (
     SCHEDULE_ARN_PLACEHOLDER,
     SCHEDULER_EVENT_SOURCE,
     Config,
+    Destination,
     DestinationService,
     ReminderService,
     Services,
     build_input,
     build_parser,
+    create_services,
     main,
 )
 
@@ -46,23 +48,14 @@ class Stubs:
         )
 
 
-def _client(name: str) -> Any:
-    return boto3.client(
-        name,
-        region_name="ap-northeast-1",
-        aws_access_key_id="testing",
-        aws_secret_access_key="testing",
-    )
-
-
 @pytest.fixture
 def stubs() -> Iterator[Stubs]:
-    scheduler, lambda_client, sts = _client("scheduler"), _client("lambda"), _client("sts")
+    scheduler, lambda_client = aws_client("scheduler"), aws_client("lambda")
+    sts, ssm = aws_client("sts"), aws_client("ssm")
     config = Config(
         env="prod", project="nandemo-oshirase", region="ap-northeast-1", timezone="Asia/Tokyo"
     )
     service = ReminderService(config, scheduler, lambda_client, sts)
-    ssm = _client("ssm")
     services = Services(service, DestinationService(config, ssm))
     with (
         Stubber(scheduler) as s1,
@@ -301,6 +294,11 @@ class TestParser:
     def test_env_from_environment_variable(self, monkeypatch):
         monkeypatch.setenv("OSHIRASE_ENV", "dev")
         assert build_parser().parse_args(["schedule", "list"]).env == "dev"
+
+    @pytest.mark.parametrize("env", ["prod", "dev"])
+    def test_env_and_profile_options(self, env):
+        args = build_parser().parse_args(["--env", env, "--profile", "me", "schedule", "list"])
+        assert (args.env, args.profile) == (env, "me")
 
     @pytest.mark.parametrize(
         "argv",
@@ -564,10 +562,11 @@ class TestUpdate:
         assert main(["schedule", "update", "x", "--at", "20:00"], stubs.services) == 1
         assert "--at だけでは変更できません" in capsys.readouterr().err
 
-    def test_not_found(self, stubs):
+    def test_not_found(self, stubs, capsys):
         expect_not_found(stubs, "get_schedule", "gomi")
 
         assert main(["schedule", "update", "gomi", "--at", "20:00"], stubs.services) == 1
+        assert "お知らせ 'gomi' が見つかりません" in capsys.readouterr().err
 
 
 class TestEnableDisable:
@@ -710,6 +709,22 @@ class TestCreateService:
 
         (args,) = create.call_args.args
         assert (args.command, args.region) == ("list", "us-east-1")
+
+    def test_create_services_from_args(self):
+        argv = ["--env", "dev", "--profile", "me", "--region", "us-east-1"]
+        argv += ["--project", "p", "--timezone", "UTC", "schedule", "list"]
+
+        with patch("boto3.Session") as session:
+            session.return_value.client.side_effect = lambda name: f"{name} client"
+            services = create_services(build_parser().parse_args(argv))
+
+        session.assert_called_once_with(profile_name="me", region_name="us-east-1")
+        config = Config(env="dev", project="p", region="us-east-1", timezone="UTC")
+        assert (services.schedule.config, services.destination.config) == (config, config)
+        assert services.schedule.scheduler == "scheduler client"
+        assert services.schedule.lambda_client == "lambda client"
+        assert services.schedule.sts == "sts client"
+        assert services.destination.ssm == "ssm client"
 
 
 class TestAccountIdCached:
@@ -916,6 +931,20 @@ class TestDestList:
         assert main(["dest", "list"], stubs.services) == 0
         out = capsys.readouterr().out
         assert out == f"family  [LINE]  {LINE_ID}\nteam  [Slack]  C1\n"
+
+    def test_destination_has_its_name(self, stubs):
+        self._expect_page(
+            stubs,
+            {
+                "a": json.dumps({"service": "line", "to": LINE_ID}),
+                "b": json.dumps({"service": "slack", "channel": "C1"}),
+            },
+        )
+
+        assert stubs.services.destination.list_all() == [
+            ("a", Destination("a", "line", LINE_ID)),
+            ("b", Destination("b", "slack", "C1")),
+        ]
 
     @pytest.mark.parametrize(
         "value",

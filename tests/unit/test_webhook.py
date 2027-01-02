@@ -47,6 +47,17 @@ class TestHandleWebhookLogsSourceIds:
             "Webhook source: type=future_type source={'type': 'future_type'}"
         ]
 
+    def test_logs_event_without_source(self, caplog: pytest.LogCaptureFixture):
+        with caplog.at_level(logging.INFO, logger="nandemo_oshirase.lambda_function"):
+            handle_webhook(_event({"events": [{}]}))
+        assert caplog.messages == ["Webhook source: type=unknown source={'type': 'unknown'}"]
+
+    def test_decodes_base64_encoded_body(self, caplog: pytest.LogCaptureFixture):
+        event = _event_b64({"events": [{"source": {"type": "user", "userId": "U999"}}]})
+        with caplog.at_level(logging.INFO, logger="nandemo_oshirase.lambda_function"):
+            handle_webhook(event)
+        assert caplog.messages == ["Webhook source: type=user userId=U999"]
+
     def test_logs_multiple_events(self, caplog: pytest.LogCaptureFixture):
         event = _event(
             {
@@ -78,29 +89,38 @@ class TestHandleWebhookLogsSourceIds:
         ]
 
 
-class TestHandleWebhookAlwaysReturns200:
-    """Webhook endpoint must always return 200 to satisfy LINE platform."""
+@pytest.mark.parametrize(
+    "event",
+    [
+        pytest.param(_event({"events": [{"source": {"type": "user", "userId": "U1"}}]}), id="user"),
+        pytest.param({}, id="empty-body"),
+        pytest.param({"body": "not-json"}, id="invalid-json"),
+        pytest.param(_event({"events": []}), id="empty-events"),
+        pytest.param(_event({}), id="without-events"),
+    ],
+)
+def test_always_returns_200(event: LambdaEvent):
+    """LINE プラットフォームには、どんなリクエストでも 200 を返す"""
+    assert handle_webhook(event) == {"statusCode": 200, "body": json.dumps({"message": "ok"})}
 
-    def test_returns_200_with_group_event(self):
-        event = _event(
-            {"events": [{"source": {"type": "group", "groupId": "C456", "userId": "U789"}}]}
-        )
-        assert handle_webhook(event)["statusCode"] == 200
 
-    def test_returns_200_with_empty_body(self):
-        assert handle_webhook({})["statusCode"] == 200
+@pytest.mark.parametrize(
+    "body",
+    [
+        [],
+        123,
+        None,
+        {"events": "abc"},
+        {"events": None},
+        {"events": ["abc"]},
+        {"events": [{"source": "abc"}]},
+        {"events": [{"source": None}]},
+    ],
+)
+def test_unexpected_structure_is_ignored(caplog, body):
+    """LINE 以外から形の違うデータが届いても、例外にせず警告だけを残す"""
+    with caplog.at_level(logging.INFO):
+        result = handle_webhook({"body": json.dumps(body)})
 
-    def test_returns_200_with_invalid_json(self):
-        assert handle_webhook({"body": "not-json"})["statusCode"] == 200
-
-    def test_returns_200_with_empty_events(self):
-        assert handle_webhook(_event({"events": []}))["statusCode"] == 200
-
-    def test_returns_200_with_base64_encoded_body(self):
-        event = _event_b64(
-            {"events": [{"source": {"type": "group", "groupId": "C999", "userId": "U000"}}]}
-        )
-        assert handle_webhook(event)["statusCode"] == 200
-
-    def test_returns_200_with_event_missing_source(self):
-        assert handle_webhook(_event({"events": [{}]}))["statusCode"] == 200
+    assert result == {"statusCode": 200, "body": json.dumps({"message": "ok"})}
+    assert caplog.messages == ["Webhook received unexpected structure"]

@@ -9,6 +9,7 @@ PR のタイトルの付け方とリリースの流れは [release.md](release.m
 | ツール | 用途 |
 | --- | --- |
 | uv | Python と依存関係の管理 |
+| gnumake | 開発で使うコマンド（[Makefile](../Makefile) のターゲット） |
 | pre-commit | コミット前のチェック。開発環境に入ると、フックが自動で入る（flake.nix の `shellHook`） |
 | nodejs | `scripts/build-docs.sh` の `npx`（API のドキュメントのビルド） |
 
@@ -27,7 +28,7 @@ direnv allow   # または nix develop
 - ツールのバージョンは、flake.lock の nixpkgs のコミット（`rev`）で決まる。nixpkgs のコミットを進めると、すべてのツールがまとめて新しくなる。
   - 更新は Dependabot が週に1回 PR を作る。手で上げるときは `nix flake update` を実行する。
   - 実際のバージョンは `nix develop -c uv --version` や `nix eval --inputs-from . --raw nixpkgs#uv.version` で確かめられる。
-- uv のバージョンは `pyproject.toml` の `[tool.uv] required-version` の範囲のものを使う（CI も同じ範囲の uv を使う）。nixpkgs を進めて uv が範囲から外れたら、`required-version` と CI の uv を合わせて上げる。
+- uv のバージョンは `pyproject.toml` の `[tool.uv] required-version`（下限）以上のものを使う。上限は付けない（付けると、nixpkgs や Dependabot の uv が上限を超えるたびに、CI と依存の更新が失敗する）。CI のうち `setup-uv` で入れるジョブは、いつも最新の uv を使う。
 
 ## セットアップ
 
@@ -36,10 +37,12 @@ direnv allow   # または nix develop
 uv sync --dev
 
 # テスト実行
-uv run pytest
+make test
 ```
 
-pre-commit のフックは、開発環境に入ったとき（`direnv allow` のあと、または `nix develop`）に自動で入ります。
+テストや lint などのコマンドは、[Makefile](../Makefile) のターゲットにまとめています。`make` だけを実行すると、一覧が出ます。
+
+pre-commit のフックは、開発環境に入ったとき（`direnv allow` のあと、または `nix develop`）に自動で入ります。フックも make のターゲットを呼びます。すべてのファイルを検査するときは `make pre-commit` を実行します。
 
 ## ローカル環境変数の設定
 
@@ -54,7 +57,7 @@ cp .env.example .env.local
 
 `podman-compose` を使い、lambdaコンテナ（AWS Lambda Runtime Interface Emulator）と、LINE APIのスタブ（`mockoon/cli`）、OTelのテレメトリ収集・可視化スタック（otel-collector / Jaeger / Prometheus / Loki / Grafana）を起動して疎通確認できます。lambdaコンテナは `LINE_API_BASE_URL=http://stub:3000` を参照し、本番のLINE APIではなくstubにリクエストを送ります。
 
-[再送](architecture.md#再送冪等性)の再送キーは DynamoDB Local（`dynamodb`、`http://localhost:8000`）に保存します。テーブルは `dynamodb-init` が起動時に作ります（データはメモリにだけあり、止めると消えます）。宛先は `podman-compose.yml` の環境変数 `DESTINATIONS` で決めていて、`/notify/test-line` と `/notify/test-slack` を使えます。Slack API も同じ stub が受けます（ボディに `__error__` が含まれると、`200` で `{"ok": false}` を返します）。stub の push API は、ボディに `__error__` が含まれると `500` を、`__already_sent__` が含まれると `409`（送信済みの再送キー）を返します。
+[再送](architecture.md#再送冪等性)の再送キーは DynamoDB Local（`dynamodb`、`http://localhost:8000`）に保存します。テーブルは `dynamodb-init` が起動時に作ります（データはメモリにだけあり、止めると消えます）。宛先は `podman-compose.yml` の環境変数 `DESTINATIONS` で決めていて、`/notify/test-line` と `/notify/test-slack` を使えます。Slack API も同じ stub が受けます（ボディに `__error__` が含まれると、`200` で `{"ok": false}` を返します）。stub が受け取ったリクエストは `curl -H "Authorization: Bearer local" "http://localhost:3001/mockoon-admin/logs?limit=100"` で見られます。stub の push API は、ボディに `__error__` が含まれると `500` を、`__already_sent__` が含まれると `409`（送信済みの再送キー）を返します。
 
 ```bash
 podman-compose up --build
@@ -106,25 +109,31 @@ lambdaコンテナは `AWS_LAMBDA_EXEC_WRAPPER` により `opentelemetry-instrum
 
 ## 結合テスト
 
-`tests/integration/` には、手動計装したトレース・メトリクスと、ログが実際にJaeger・Prometheus・Lokiまで届いていることを確認する結合テストがあります。`uv run pytest` の対象には含まれず、`podman-compose up -d` でスタック一式を起動した状態で明示的に実行します。
+`tests/integration/` には、手動計装したトレース・メトリクスと、ログが実際にJaeger・Prometheus・Lokiまで届いていることを確認する結合テストがあります。`make test` の対象には含まれず、`podman-compose up -d` でスタック一式を起動した状態で明示的に実行します。
 
 ```bash
 podman-compose up -d
 uv run pytest tests/integration/
 ```
 
+- スタックを呼び出す処理と、テレメトリが届くのを待つ処理は `tests/integration/stack.py` にまとめています。
+- テレメトリのテストは、ほかのテストや前の実行が送ったデータで成功しないように書きます。トレースとログは、呼び出しごとに新しい `trace_id` を渡して探します。値がいつも同じメトリクスは、記録した時刻も確かめます。
+- `test_cli.py` はスタックがなくても動きます（moto を使います）。
+
 ## ミューテーションテスト
 
 [mutmut](https://github.com/boxed/mutmut) で単体テストの検証の強さを確認できます。ソースを少し書き換えたもの（ミュータント）ごとに `tests/unit/` を流し、テストが落ちなかったもの（survived）が「実行はしているが結果を検証できていない」箇所です。設定は `pyproject.toml` の `[tool.mutmut]` にあります。
 
 ```bash
-uv run mutmut run              # 実行（作業用に mutants/ が作られる）
+make mutation-test             # 実行（作業用に mutants/ が作られる）
 uv run mutmut results          # survived の一覧
 uv run mutmut show <名前>       # ミュータントの差分を表示
 uv run mutmut browse           # TUI で確認
 ```
 
 mutmut は同じプロセスで pytest を何度も実行するため、hypothesis のプロファイル `mutmut`（`tests/unit/conftest.py`）を使い、カバレッジ計測も切っています。ログの文言はテストで固定しないので、`logger.` を含む行はミュータントを作りません。
+
+mutmut は、デコレータの付いた関数（`@_tracer.start_as_current_span(...)` を付けた `handle_notify`・`push_messages` など）と `@property` のミュータントを作りません。週次の issue にも出ないので、これらの関数を変えたときは、テストが結果を確かめているかを別に見てください。
 
 ### 週次の issue
 
@@ -141,7 +150,7 @@ mutmut は同じプロセスで pytest を何度も実行するため、hypothes
 - 高・中が 0 件になったら、その issue にコメントしてクローズします。その後また見つかったら、新しい issue を作ります。
 - PR をマージした直後に確認したいときは、Actions の画面から手動で実行できます（`workflow_dispatch`）。
 
-ローカルでレポートを作るには、`uv run mutmut run` のあとに `uv run python scripts/mutation_report.py --out report.md` を実行します。
+ローカルでレポートを作るには、`make mutation-test` のあとに `uv run python scripts/mutation_report.py --out report.md` を実行します。
 
 ### issue の候補の直し方
 

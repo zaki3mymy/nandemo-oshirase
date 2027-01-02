@@ -17,8 +17,9 @@ oshirase = "oshirase_cli.main:main"
 
 [tool.uv]
 default-groups = ["dev", "cli"]
-# uv のバージョン。CI（setup-uv）もローカルもこの範囲の uv を使う。
-required-version = ">=0.13,<0.14"
+# uv のバージョンの下限。CI（setup-uv）もローカルもこれ以上の uv を使う。
+# 上限は付けない。付けると、nixpkgs や Dependabot の uv が上限を超えるたびに、CI と依存の更新が失敗する
+required-version = ">=0.13"
 
 [tool.pytest.ini_options]
 testpaths = ["tests/unit"]
@@ -48,6 +49,10 @@ do_not_mutate_patterns = ['logger\.']
 [tool.ruff]
 target-version = "py314"
 line-length = 100
+
+[tool.ruff.format]
+# パスを渡さないと、Markdown の中の Python のコードも整形するので外す（フックは .py を変えたときだけ動く）
+exclude = ["*.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W"]

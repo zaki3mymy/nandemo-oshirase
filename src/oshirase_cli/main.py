@@ -587,7 +587,7 @@ def _run_schedule(args: argparse.Namespace, service: ReminderService) -> str:
     return f"送信しました: {result}"
 
 
-def create_services(args: argparse.Namespace) -> Services:  # pragma: no cover
+def create_services(args: argparse.Namespace) -> Services:
     import boto3
 
     session = boto3.Session(profile_name=args.profile, region_name=args.region)

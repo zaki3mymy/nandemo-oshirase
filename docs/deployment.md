@@ -66,10 +66,19 @@ aws ssm put-parameter --type SecureString --name /app/nandemo-oshirase/prod/slac
 | 送り先 | 値 | ID の確認方法 |
 |---|---|---|
 | Slack のチャンネル | `{"service": "slack", "channel": "C0123456789"}` | チャンネルの詳細の一番下 |
-| LINE のユーザーまたはグループ | `{"service": "line", "to": "C..."}` | Webhook を受け取った Lambda のログ |
+| LINE のユーザーまたはグループ | `{"service": "line", "to": "C..."}` | [LINE の送り先の ID を調べる](#line-の送り先の-id-を調べる) |
 
 - 追加・変更・削除が反映されるまでの時間は、[使い方](usage.md#宛先の管理)を見てください。
 - 登録したら、`POST /notify/<宛先名>` で実際に1件送って確認してください。dry run では、送り先が正しいかは確認できません。
+
+### LINE の送り先の ID を調べる
+
+LINE のユーザーやグループの ID は、LINE からの Webhook（`POST /webhook`）を受け取った Lambda のログで調べます。LINE は API キーを付けられないので、ふだんは API キーを必須にして閉じています。調べるときだけ、次のように開けます。
+
+1. `tf/modules/notify/main.tf` の `webhook_post` の `api_key_required` を `false` にして、調べる環境にデプロイします（prod なら、[リリース](release.md)まで行います）。
+2. LINE Developers コンソールで「Webhookの利用」をオンにします。
+3. ボットにメッセージを送る（グループなら、ボットを招待して発言する）と、Lambda のログに `Webhook source: ...` と ID が出ます。開けている間は誰でも呼び出せるので、自分の操作で出たログかを時刻で確かめてください。
+4. 「Webhookの利用」をオフにし、`api_key_required` を `true` に戻して、同じ環境にもう一度デプロイします。
 
 ## 本番環境のOTelテレメトリ
 

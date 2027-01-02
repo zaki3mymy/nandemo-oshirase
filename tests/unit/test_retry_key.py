@@ -5,10 +5,10 @@ from collections.abc import Iterator
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-import boto3
 import pytest
 from botocore.exceptions import EndpointConnectionError
 from botocore.stub import Stubber
+from conftest import aws_client
 from moto import mock_aws
 
 from nandemo_oshirase import lambda_function
@@ -27,15 +27,6 @@ DUPLICATE = {"statusCode": 409, "body": json.dumps({"error": "Conflict"})}
 ERROR = {"statusCode": 500, "body": json.dumps({"error": "Internal Server Error"})}
 
 
-def _client() -> Any:
-    return boto3.client(
-        "dynamodb",
-        region_name="ap-northeast-1",
-        aws_access_key_id="testing",
-        aws_secret_access_key="testing",
-    )
-
-
 @pytest.fixture
 def clock() -> Iterator[list[float]]:
     """time.time() を進められるようにする。"""
@@ -48,7 +39,7 @@ def clock() -> Iterator[list[float]]:
 def table() -> Iterator[Any]:
     """moto の DynamoDB にテーブルを作り、Lambda がそれを使うようにする。"""
     with mock_aws():
-        client = _client()
+        client = aws_client("dynamodb")
         client.create_table(
             TableName=TABLE,
             KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}],
@@ -75,8 +66,12 @@ def _retry_keys(mock_push: MagicMock) -> list[str]:
 
 class TestGetRetryKey:
     def test_creates_uuid_and_stores_it(self, table, clock):
-        key = get_retry_key(TABLE, "batch")
+        with patch.object(lambda_function, "trace") as trace:
+            key = get_retry_key(TABLE, "batch")
 
+        trace.get_current_span.return_value.set_attribute.assert_called_once_with(
+            "line.retry_key_reused", False
+        )
         uuid.UUID(key)
         item = table.get_item(TableName=TABLE, Key={"pk": {"S": "batch"}})["Item"]
         assert item["retry_key"]["S"] == key
@@ -86,7 +81,11 @@ class TestGetRetryKey:
         first = get_retry_key(TABLE, "batch")
         clock[0] += RETRY_KEY_TTL_SECONDS - 1
 
-        assert get_retry_key(TABLE, "batch") == first
+        with patch.object(lambda_function, "trace") as trace:
+            assert get_retry_key(TABLE, "batch") == first
+        trace.get_current_span.return_value.set_attribute.assert_called_once_with(
+            "line.retry_key_reused", True
+        )
 
     def test_creates_new_key_after_ttl(self, table, clock):
         # TTL による削除は遅れることがあるので、項目が残っていても expires_at で判定する
@@ -99,7 +98,7 @@ class TestGetRetryKey:
         assert get_retry_key(TABLE, "a") != get_retry_key(TABLE, "b")
 
     def test_raises_on_client_error(self):
-        client = _client()
+        client = aws_client("dynamodb")
         with (
             patch.object(lambda_function, "_get_dynamodb_client", return_value=client),
             Stubber(client) as stubber,
@@ -109,7 +108,7 @@ class TestGetRetryKey:
                 get_retry_key(TABLE, "batch")
 
     def test_raises_when_existing_item_has_no_key(self):
-        client = _client()
+        client = aws_client("dynamodb")
         with (
             patch.object(lambda_function, "_get_dynamodb_client", return_value=client),
             Stubber(client) as stubber,
@@ -240,7 +239,7 @@ class TestPushWithRetryKey:
             m.return_value = self._urlopen()
             push_messages(messages, "token", "user")
 
-        assert m.call_args[0][0].get_header("X-line-retry-key") is None
+        assert not m.call_args[0][0].has_header("X-line-retry-key")
 
     def test_409_with_retry_key_is_counted_as_duplicate(self):
         messages: list[LineMessage] = [{"type": "text", "text": "Hello"}]

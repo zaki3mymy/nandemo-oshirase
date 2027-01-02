@@ -1,1 +1,1 @@
-"""CLI for managing scheduled LINE notifications (EventBridge Scheduler)."""
+"""CLI for managing scheduled notifications and destinations."""
