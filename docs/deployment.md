@@ -75,10 +75,10 @@ aws ssm put-parameter --type SecureString --name /app/nandemo-oshirase/prod/slac
 
 LINE のユーザーやグループの ID は、LINE からの Webhook を受け取った Lambda のログで調べます。そのための `POST /webhook` は、ふだん使わず、API キーなしで公開されるので、Terraform でコメントアウトしています。新しい ID を調べるときは、次のように一時的に戻します。
 
-1. `tf/modules/notify/main.tf` の `webhook` のコメントアウトを外して、デプロイします。
+1. `tf/modules/notify/main.tf` のコメントに従って `webhook` のコメントアウトをすべて外し、調べる環境にデプロイします（prod なら、[リリース](release.md)まで行います）。
 2. LINE Developers コンソールで、Webhook URL を確かめて「Webhookの利用」をオンにします。
 3. ボットにメッセージを送る（グループならボットを招待して発言する）と、Lambda のログに `Webhook source: ...` と ID が出ます。
-4. 調べ終わったら「Webhookの利用」をオフにして、コメントアウトに戻します。
+4. 調べ終わったら「Webhookの利用」をオフにし、コメントアウトに戻して、同じ環境にもう一度デプロイします。デプロイするまでは、誰でも呼び出せるままです。
 
 `POST /webhook` は LINE の[署名](https://developers.line.biz/ja/docs/messaging-api/verify-webhook-signature/)を検証しないので、ログの ID は偽物のことがあります。公開し続ける場合は、先に署名の検証を実装してください。
 

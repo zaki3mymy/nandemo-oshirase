@@ -228,14 +228,20 @@ resource "aws_api_gateway_integration" "notify_destination_integration" {
   uri                     = aws_lambda_function.notify.invoke_arn
 }
 
+# 前の許可（すべてのエンドポイント）を notify の許可に置き換える。新しい許可を作ってから前の許可を消すので、
+# 入れ替えの間も /notify は止まらない。dev と prod の両方に反映されたら、この moved は消してよい
+moved {
+  from = aws_lambda_permission.api_gateway
+  to   = aws_lambda_permission.api_gateway["notify"]
+}
+
 # 呼び出しを許可するエンドポイント。すべて（/*/*）にはしない。エンドポイントを Terraform から消しても、
 # 新しいデプロイメントは古いリソースの削除より先に作られるので、次のデプロイメントまで公開され続ける。
 # そのあいだも、ここにないエンドポイントからは Lambda が呼ばれない
 resource "aws_lambda_permission" "api_gateway" {
   for_each = {
-    notify             = "POST/notify"
-    notify_destination = "POST/notify/*"
-    docs               = "GET/docs"
+    notify = "POST/notify*" # /notify と /notify/{宛先名}
+    docs   = "GET/docs"
     # webhook: webhook = "POST/webhook"
   }
 
@@ -244,12 +250,16 @@ resource "aws_lambda_permission" "api_gateway" {
   function_name = aws_lambda_function.notify.function_name
   principal     = "apigateway.amazonaws.com"
   source_arn    = "${aws_api_gateway_rest_api.api.execution_arn}/*/${each.value}"
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 # POST /webhook は、LINE のグループやユーザーの ID を調べるためのエンドポイント。今は使わず、API キーなしで
 # 公開されるので、コメントアウトしている（Lambda の handle_webhook は残している）。
-# 戻すときは、このファイルの「webhook:」の印がある行と、下のブロックのコメントを外し、
-# LINE Developers コンソールで「Webhookの利用」をオンにする。
+# 戻すときは、このファイルの「webhook:」の印がある行と、下のブロックのコメントを外す。
+# 手順は docs/deployment.md の「LINE の送り先の ID を調べる」
 #
 # resource "aws_api_gateway_resource" "webhook" {
 #   rest_api_id = aws_api_gateway_rest_api.api.id
