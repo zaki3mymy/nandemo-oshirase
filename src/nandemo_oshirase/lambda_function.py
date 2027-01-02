@@ -125,6 +125,27 @@ class WebhookBody(TypedDict):
     events: NotRequired[list[WebhookEvent]]
 
 
+def is_str_list(value: object) -> TypeIs[list[str]]:
+    """Return True only if ``value`` is a list whose items are all str.
+
+    外から届いた値は、型注釈が list[str] でも中身は分からないので、入口でこれを使って確かめる。
+    """
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def is_webhook_body(value: object) -> TypeIs[WebhookBody]:
+    """Return True only if ``value`` has the structure that handle_webhook reads.
+
+    /webhook は誰でも呼び出せるので、形の違うデータが届いてもエラーにならないよう確かめる。
+    """
+    if not isinstance(value, dict):
+        return False
+    events = value.get("events", [])
+    return isinstance(events, list) and all(
+        isinstance(event, dict) and isinstance(event.get("source", {}), dict) for event in events
+    )
+
+
 def parse_request(event: LambdaEvent) -> NotifyRequest:
     body = event.get("body")
     if not body:
@@ -138,15 +159,20 @@ def parse_request(event: LambdaEvent) -> NotifyRequest:
         data = json.loads(body)
     except json.JSONDecodeError as e:
         raise ValueError(f"Invalid JSON: {e}") from e
+    if not isinstance(data, dict):
+        raise ValueError("Request body must be a JSON object")
 
     if "message" in data:
-        logger.info("Parsed single message from request")
         messages = [data["message"]]
     elif "messages" in data:
-        logger.info("Parsed %d message(s) from request", len(data["messages"]))
         messages = data["messages"]
     else:
         raise ValueError("No message or messages key found")
+
+    # 文字列も1文字ずつ取り出せるので、確かめないと "abc" が3通のメッセージとして送られる
+    if not is_str_list(messages):
+        raise ValueError("'message' must be a string and 'messages' must be a list of strings")
+    logger.info("Parsed %d message(s) from request", len(messages))
 
     return NotifyRequest(messages=messages, dry_run=is_dry_run(data))
 
@@ -329,9 +355,12 @@ def handle_webhook(event: LambdaEvent) -> LambdaResponse:
         body = base64.b64decode(body).decode("utf-8")
 
     try:
-        data: WebhookBody = json.loads(body)
+        data = json.loads(body)
     except json.JSONDecodeError as e:
         logger.warning("Webhook received invalid JSON: %s", e)
+        return {"statusCode": 200, "body": json.dumps({"message": "ok"})}
+    if not is_webhook_body(data):
+        logger.warning("Webhook received unexpected structure")
         return {"statusCode": 200, "body": json.dumps({"message": "ok"})}
 
     for webhook_event in data.get("events", []):
@@ -870,7 +899,7 @@ def handle_scheduled(event: ScheduledEvent) -> LambdaResponse:
         raise ScheduledNotificationError(str(e)) from e
 
     raw_messages = event.get("messages")
-    if not isinstance(raw_messages, list) or not all(isinstance(m, str) for m in raw_messages):
+    if not is_str_list(raw_messages):
         raise ScheduledNotificationError("Scheduled event must have 'messages' as a list of str")
 
     result = deliver(target, raw_messages, is_dry_run(event))

@@ -102,3 +102,25 @@ class TestHandleWebhookLogsSourceIds:
 def test_always_returns_200(event: LambdaEvent):
     """LINE プラットフォームには、どんなリクエストでも 200 を返す"""
     assert handle_webhook(event) == {"statusCode": 200, "body": json.dumps({"message": "ok"})}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        [],
+        123,
+        None,
+        {"events": "abc"},
+        {"events": None},
+        {"events": ["abc"]},
+        {"events": [{"source": "abc"}]},
+        {"events": [{"source": None}]},
+    ],
+)
+def test_unexpected_structure_is_ignored(caplog, body):
+    """LINE 以外から形の違うデータが届いても、例外にせず警告だけを残す"""
+    with caplog.at_level(logging.INFO):
+        result = handle_webhook({"body": json.dumps(body)})
+
+    assert result == {"statusCode": 200, "body": json.dumps({"message": "ok"})}
+    assert caplog.messages == ["Webhook received unexpected structure"]

@@ -78,6 +78,22 @@ class TestLambdaHandlerSuccess:
                 assert mock_push.call_count == 2
 
 
+class TestLambdaHandlerInvalidType:
+    def test_lambda_handler_messages_string_is_not_sent(self):
+        """文字列の messages を1文字ずつのメッセージとして送らず、400 を返す"""
+        event: LambdaEvent = {"body": json.dumps({"messages": "abc"})}
+
+        with patch.dict(
+            os.environ,
+            {"LINE_CHANNEL_TOKEN": "test_token", "LINE_USER_ID": "test_user"},
+        ):
+            with patch("nandemo_oshirase.lambda_function.push_messages") as mock_push:
+                result = lambda_handler(event, None)
+
+        assert result["statusCode"] == 400
+        mock_push.assert_not_called()
+
+
 class TestLambdaHandlerNoMessages:
     def test_lambda_handler_no_messages_empty_list(self):
         event: LambdaEvent = {"body": json.dumps({"messages": []})}
