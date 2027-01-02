@@ -88,3 +88,31 @@ class TestParseRequestInvalidJson:
         event: LambdaEvent = {"body": json.dumps({"other": "data"})}
         with pytest.raises(ValueError, match="No message"):
             parse_request(event)
+
+
+class TestParseRequestInvalidType:
+    """JSON としては正しくても、型が違うリクエストは送信せずにエラーにする"""
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"message": 123},
+            {"message": None},
+            {"message": ["Hello"]},
+            # 確かめないと「a」「b」「c」の3通に分かれて送られる
+            {"messages": "abc"},
+            {"messages": {"a": "b"}},
+            {"messages": None},
+            {"messages": ["Hello", 1]},
+        ],
+    )
+    def test_parse_request_invalid_message_type(self, body):
+        event: LambdaEvent = {"body": json.dumps(body)}
+        with pytest.raises(ValueError, match="must be a list of strings"):
+            parse_request(event)
+
+    @pytest.mark.parametrize("body", [["message"], "message", 123, None])
+    def test_parse_request_not_an_object(self, body):
+        event: LambdaEvent = {"body": json.dumps(body)}
+        with pytest.raises(ValueError, match="must be a JSON object"):
+            parse_request(event)

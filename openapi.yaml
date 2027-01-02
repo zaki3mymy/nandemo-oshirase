@@ -68,6 +68,9 @@ paths:
                 empty:
                   value:
                     error: No valid messages to send
+                invalid_type:
+                  value:
+                    error: "'message' must be a string and 'messages' must be a list of strings"
         "500":
           description: Server error
           content:
