@@ -74,7 +74,7 @@ curl -X POST "http://localhost:9000/2015-03-31/functions/function/invocations" \
 curl -X POST "http://localhost:9000/2015-03-31/functions/function/invocations" \
   -d '{"httpMethod":"POST","path":"/notify/test-slack","body":"{\"message\":\"Hello!\"}"}'
 
-# POST /webhook
+# POST /webhook（AWS では公開していない）
 curl -X POST "http://localhost:9000/2015-03-31/functions/function/invocations" \
   -d '{"httpMethod":"POST","path":"/webhook","body":"{\"events\":[]}"}'
 
