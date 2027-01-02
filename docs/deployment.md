@@ -73,14 +73,12 @@ aws ssm put-parameter --type SecureString --name /app/nandemo-oshirase/prod/slac
 
 ### LINE の送り先の ID を調べる
 
-LINE のユーザーやグループの ID は、LINE からの Webhook を受け取った Lambda のログで調べます。そのための `POST /webhook` は、ふだん使わず、API キーなしで公開されるので、Terraform でコメントアウトしています。新しい ID を調べるときは、次のように一時的に戻します。
+LINE のユーザーやグループの ID は、LINE からの Webhook（`POST /webhook`）を受け取った Lambda のログで調べます。LINE は API キーを付けられないので、ふだんは API キーを必須にして閉じています。調べるときだけ、次のように開けます。
 
-1. `tf/modules/notify/main.tf` のコメントに従って `webhook` のコメントアウトをすべて外し、調べる環境にデプロイします（prod なら、[リリース](release.md)まで行います）。
-2. LINE Developers コンソールで、Webhook URL を確かめて「Webhookの利用」をオンにします。
-3. ボットにメッセージを送る（グループならボットを招待して発言する）と、Lambda のログに `Webhook source: ...` と ID が出ます。
-4. 調べ終わったら「Webhookの利用」をオフにし、コメントアウトに戻して、同じ環境にもう一度デプロイします。デプロイするまでは、誰でも呼び出せるままです。
-
-`POST /webhook` は LINE の[署名](https://developers.line.biz/ja/docs/messaging-api/verify-webhook-signature/)を検証しないので、ログの ID は偽物のことがあります。公開し続ける場合は、先に署名の検証を実装してください。
+1. `tf/modules/notify/main.tf` の `webhook_post` の `api_key_required` を `false` にして、調べる環境にデプロイします（prod なら、[リリース](release.md)まで行います）。
+2. LINE Developers コンソールで「Webhookの利用」をオンにします。
+3. ボットにメッセージを送る（グループなら、ボットを招待して発言する）と、Lambda のログに `Webhook source: ...` と ID が出ます。開けている間は誰でも呼び出せるので、自分の操作で出たログかを時刻で確かめてください。
+4. 「Webhookの利用」をオフにし、`api_key_required` を `true` に戻して、同じ環境にもう一度デプロイします。
 
 ## 本番環境のOTelテレメトリ
 

@@ -228,56 +228,38 @@ resource "aws_api_gateway_integration" "notify_destination_integration" {
   uri                     = aws_lambda_function.notify.invoke_arn
 }
 
-# 呼び出しを許可するエンドポイント。すべて（/*/*）にはしない。エンドポイントを Terraform から消しても、
-# 新しいデプロイメントは古いリソースの削除より先に作られるので、次のデプロイメントまで公開され続ける。
-# そのあいだも、ここにないエンドポイントからは Lambda が呼ばれない
 resource "aws_lambda_permission" "api_gateway" {
-  for_each = {
-    notify = "POST/notify*" # /notify と /notify/{宛先名}
-    docs   = "GET/docs"
-    # webhook: webhook = "POST/webhook"
-  }
-
-  # create_before_destroy で新旧の許可が同時に存在するので、ID が重ならないようにする
-  statement_id_prefix = "AllowAPIGatewayInvoke-${each.key}-"
-  action              = "lambda:InvokeFunction"
-  function_name       = aws_lambda_function.notify.function_name
-  principal           = "apigateway.amazonaws.com"
-  source_arn          = "${aws_api_gateway_rest_api.api.execution_arn}/*/${each.value}"
-
-  lifecycle {
-    create_before_destroy = true
-  }
+  statement_id  = "AllowAPIGatewayInvoke"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.notify.function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_api_gateway_rest_api.api.execution_arn}/*/*"
 }
 
-# POST /webhook は、LINE のグループやユーザーの ID を調べるためのエンドポイント。今は使わず、API キーなしで
-# 公開されるので、コメントアウトしている（Lambda の handle_webhook は残している）。
-# 戻すときは、このファイルの「webhook:」の印がある行と、下のブロックのコメントを外す。
-# 手順は docs/deployment.md の「LINE の送り先の ID を調べる」
-#
-# resource "aws_api_gateway_resource" "webhook" {
-#   rest_api_id = aws_api_gateway_rest_api.api.id
-#   parent_id   = aws_api_gateway_rest_api.api.root_resource_id
-#   path_part   = "webhook"
-# }
-#
-# # API Gateway Method: POST /webhook (APIキー不要 - LINEプラットフォームから送信される)
-# resource "aws_api_gateway_method" "webhook_post" {
-#   rest_api_id      = aws_api_gateway_rest_api.api.id
-#   resource_id      = aws_api_gateway_resource.webhook.id
-#   http_method      = "POST"
-#   authorization    = "NONE"
-#   api_key_required = false
-# }
-#
-# resource "aws_api_gateway_integration" "webhook_integration" {
-#   rest_api_id             = aws_api_gateway_rest_api.api.id
-#   resource_id             = aws_api_gateway_resource.webhook.id
-#   http_method             = aws_api_gateway_method.webhook_post.http_method
-#   integration_http_method = "POST"
-#   type                    = "AWS_PROXY"
-#   uri                     = aws_lambda_function.notify.invoke_arn
-# }
+resource "aws_api_gateway_resource" "webhook" {
+  rest_api_id = aws_api_gateway_rest_api.api.id
+  parent_id   = aws_api_gateway_rest_api.api.root_resource_id
+  path_part   = "webhook"
+}
+
+# LINE の送り先の ID を調べるときだけ使う。LINE は API キーを付けられないので、ふだんは API キーを必須にして閉じておき、
+# 使うときだけ false にする（docs/deployment.md の「LINE の送り先の ID を調べる」）
+resource "aws_api_gateway_method" "webhook_post" {
+  rest_api_id      = aws_api_gateway_rest_api.api.id
+  resource_id      = aws_api_gateway_resource.webhook.id
+  http_method      = "POST"
+  authorization    = "NONE"
+  api_key_required = true
+}
+
+resource "aws_api_gateway_integration" "webhook_integration" {
+  rest_api_id             = aws_api_gateway_rest_api.api.id
+  resource_id             = aws_api_gateway_resource.webhook.id
+  http_method             = aws_api_gateway_method.webhook_post.http_method
+  integration_http_method = "POST"
+  type                    = "AWS_PROXY"
+  uri                     = aws_lambda_function.notify.invoke_arn
+}
 
 resource "aws_api_gateway_resource" "docs" {
   rest_api_id = aws_api_gateway_rest_api.api.id
@@ -306,7 +288,7 @@ resource "aws_api_gateway_deployment" "deployment" {
   depends_on = [
     aws_api_gateway_integration.lambda_integration,
     aws_api_gateway_integration.notify_destination_integration,
-    # webhook: aws_api_gateway_integration.webhook_integration,
+    aws_api_gateway_integration.webhook_integration,
     aws_api_gateway_integration.docs_integration,
   ]
 
@@ -323,9 +305,9 @@ resource "aws_api_gateway_deployment" "deployment" {
       aws_api_gateway_resource.notify_destination,
       aws_api_gateway_method.notify_destination_post,
       aws_api_gateway_integration.notify_destination_integration,
-      # webhook: aws_api_gateway_resource.webhook,
-      # webhook: aws_api_gateway_method.webhook_post,
-      # webhook: aws_api_gateway_integration.webhook_integration,
+      aws_api_gateway_resource.webhook,
+      aws_api_gateway_method.webhook_post,
+      aws_api_gateway_integration.webhook_integration,
       aws_api_gateway_resource.docs,
       aws_api_gateway_method.docs_get,
       aws_api_gateway_integration.docs_integration,

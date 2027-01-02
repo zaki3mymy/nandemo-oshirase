@@ -201,7 +201,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-# /webhook（今は tf/modules/notify/main.tf でコメントアウトしている）はLINEプラットフォームが内部的に呼び出すエンドポイントであり、
+# /webhook はLINEプラットフォームが内部的に呼び出すエンドポイントであり、
 # APIユーザー向けのドキュメントには記載しない。
 components:
   schemas:

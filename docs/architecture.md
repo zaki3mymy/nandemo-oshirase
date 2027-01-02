@@ -20,7 +20,7 @@ flowchart LR
 
 | コンポーネント | 役割 |
 |---|---|
-| API Gateway | `POST /notify`・`POST /notify/{宛先名}`（API キーが必要）、`GET /docs` を Lambda に渡す。`POST /webhook` は[今は公開していない](deployment.md#line-の送り先の-id-を調べる) |
+| API Gateway | `POST /notify`・`POST /notify/{宛先名}`・`POST /webhook`（API キーが必要）、`GET /docs` を Lambda に渡す。`/webhook` は [LINE の送り先の ID を調べる](deployment.md#line-の送り先の-id-を調べる)ときだけ使う |
 | Lambda `{env}-nandemo-oshirase`（`src/nandemo_oshirase`） | メッセージを LINE や Slack に送る。API Gateway と EventBridge Scheduler の両方から呼ばれる |
 | DynamoDB `{env}-nandemo-oshirase-retry-keys` | [再送](#再送冪等性)のための再送キーと、Slack に投稿済みの記録を15分間保存する |
 | SSM Parameter Store | LINE・Slack の認証情報と、[宛先](#宛先)の設定。Lambda が実行時に読む（[デプロイ](deployment.md)） |
