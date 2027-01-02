@@ -238,11 +238,12 @@ resource "aws_lambda_permission" "api_gateway" {
     # webhook: webhook = "POST/webhook"
   }
 
-  statement_id  = "AllowAPIGatewayInvoke-${each.key}"
-  action        = "lambda:InvokeFunction"
-  function_name = aws_lambda_function.notify.function_name
-  principal     = "apigateway.amazonaws.com"
-  source_arn    = "${aws_api_gateway_rest_api.api.execution_arn}/*/${each.value}"
+  # create_before_destroy で新旧の許可が同時に存在するので、ID が重ならないようにする
+  statement_id_prefix = "AllowAPIGatewayInvoke-${each.key}-"
+  action              = "lambda:InvokeFunction"
+  function_name       = aws_lambda_function.notify.function_name
+  principal           = "apigateway.amazonaws.com"
+  source_arn          = "${aws_api_gateway_rest_api.api.execution_arn}/*/${each.value}"
 
   lifecycle {
     create_before_destroy = true
