@@ -28,7 +28,7 @@ direnv allow   # または nix develop
 - ツールのバージョンは、flake.lock の nixpkgs のコミット（`rev`）で決まる。nixpkgs のコミットを進めると、すべてのツールがまとめて新しくなる。
   - 更新は Dependabot が週に1回 PR を作る。手で上げるときは `nix flake update` を実行する。
   - 実際のバージョンは `nix develop -c uv --version` や `nix eval --inputs-from . --raw nixpkgs#uv.version` で確かめられる。
-- uv のバージョンは `pyproject.toml` の `[tool.uv] required-version` の範囲のものを使う（CI も同じ範囲の uv を使う）。nixpkgs を進めて uv が範囲から外れたら、`required-version` と CI の uv を合わせて上げる。
+- uv のバージョンは `pyproject.toml` の `[tool.uv] required-version`（下限）以上のものを使う。上限は付けない（付けると、nixpkgs や Dependabot の uv が上限を超えるたびに、CI と依存の更新が失敗する）。CI のうち `setup-uv` で入れるジョブは、いつも最新の uv を使う。
 
 ## セットアップ
 

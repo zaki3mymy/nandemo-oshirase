@@ -1,6 +1,6 @@
 # uv の公式イメージの python3.x-bookworm-slim のタグは、uv 0.10 以降は更新されていない（uv 0.9.30 のまま）。
 # そのため Python のイメージに uv の実行ファイルだけをコピーする。uv のバージョンは
-# pyproject.toml の [tool.uv] required-version の範囲に合わせる（上げるときは両方を変える）
+# pyproject.toml の [tool.uv] required-version（下限）以上にする（下限を上げるときは、ここも確かめる）
 FROM python:3.14-slim-bookworm AS deps-builder
 COPY --from=ghcr.io/astral-sh/uv:0.13.8 /uv /uvx /bin/
 
